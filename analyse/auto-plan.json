@@ -1,0 +1,37 @@
+{
+ "tag": "2026-12-04",
+ "erstellt": "2026-12-05T00:04:52.896Z",
+ "modus": "papier",
+ "rangliste": "coingecko",
+ "top5": [
+  "BTC",
+  "ETH",
+  "XRP",
+  "SOL",
+  "ADA"
+ ],
+ "signale": {
+  "BTC": {
+   "ueber": false,
+   "abstand_pct": -35.71
+  },
+  "ETH": {
+   "ueber": false,
+   "abstand_pct": -30.66
+  },
+  "XRP": {
+   "ueber": false,
+   "abstand_pct": -33.73
+  },
+  "SOL": {
+   "ueber": false,
+   "abstand_pct": -32.46
+  },
+  "ADA": {
+   "ueber": false,
+   "abstand_pct": -31.21
+  }
+ },
+ "orders": [],
+ "status": "nichts zu tun"
+}
