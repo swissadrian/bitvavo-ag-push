@@ -1,0 +1,32 @@
+{
+ "tag": "2026-12-11",
+ "erstellt": "2026-12-12T00:04:58.752Z",
+ "modus": "papier",
+ "rangliste": "coingecko",
+ "top5": [
+  "BTC",
+  "ETH",
+  "XRP",
+  "SOL"
+ ],
+ "signale": {
+  "BTC": {
+   "ueber": false,
+   "abstand_pct": -28.52
+  },
+  "ETH": {
+   "ueber": false,
+   "abstand_pct": -23.5
+  },
+  "XRP": {
+   "ueber": false,
+   "abstand_pct": -25.07
+  },
+  "SOL": {
+   "ueber": false,
+   "abstand_pct": -27.31
+  }
+ },
+ "orders": [],
+ "status": "nichts zu tun"
+}
