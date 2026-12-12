@@ -194,3 +194,14 @@ Jede Order der Automatik geht vor der Ausführung durch eine unabhängige Prüfu
   - **Skill:** Vergleich mit einer Vorhersage, die immer nur die Basisrate nennt. Über 0 heisst besser.
   - Dazu eine Tabelle «gesagt gegen eingetroffen» und die Bilanz der «Starker Kauf»-Signale.
   - Die App zeigt das im Abschnitt «Lernmodell».
+
+## Absicherung für den Live-Betrieb
+
+- **Zweite Quelle für die Marktkapitalisierung:** Ist CoinGecko nicht erreichbar, fragt der Bot CoinPaprika (gratis, ohne Schlüssel). Erst wenn beide ausfallen, nimmt er die gespeicherte Top-5-Liste (höchstens 3 Tage alt). Die App zeigt, woher die Rangliste stammt und wie alt sie ist.
+- **Live-Start mit Bestätigung:** Bei «Live starten» ist der Bestätigungsmodus automatisch eingeschaltet. Der Bot schickt den Plan und kauft erst nach «auto ja». Ausschalten kannst du ihn in der App mit «Bestätigung aus», sobald die ersten echten Ausführungen stimmen.
+- **Prüfung jeder echten Ausführung** (`pruefeAusfuehrung` in `auto-logik.mjs`): Order-Nummer vorhanden, ausgeführt, Kurs höchstens 3 % vom erwarteten, Gebühr höchstens 0,3 %, mindestens 90 % der Menge gefüllt. Bei einer Auffälligkeit wird das Kassenbuch trotzdem nachgeführt. Die Automatik pausiert und meldet sich per Push. Die letzten Prüfungen zeigt die App.
+- **Datenschutz im Live-Betrieb:**
+  - Automatik und Plan liegen verschlüsselt im Logbuch (`analyse/auto.enc`, `analyse/auto-plan.enc`). Öffentlich ist nur ein Hinweis.
+  - Die Orders stehen in `handel/auto-JJJJ-MM.enc`.
+  - In den öffentlichen Actions-Protokollen stehen keine Beträge.
+  - Entschlüsselt wird nur in der App mit dem ntfy-Kanal, gleich wie beim Kontostand.

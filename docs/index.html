@@ -776,16 +776,26 @@ function initNotify(){
 let paper=null;
 // Automatik (Top 5 mit 50-Tage-Filter): Stand aus dem Logbuch des Bots
 let auto=null,konto=null,kontoErr='',autoPlan=null;
-async function loadAuto(){const q='?'+Math.floor(Date.now()/6e4);try{auto=await j('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/auto.json'+q)}catch(e){}
-  try{autoPlan=await j('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/auto-plan.json'+q)}catch(e){autoPlan=null}await loadKonto();renderAuto()}
+// Entschlüsseln (AES-GCM, Schlüssel per PBKDF2 aus dem ntfy-Kanal) – nur hier im Browser
+async function entschluesseln(e){
+  const b64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+  const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(nset.topic.trim()),'PBKDF2',false,['deriveKey']);
+  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64(e.salt),iterations:150000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(e.iv)},key,b64(e.data))))}
+const LOGURL='https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/';
+let autoGesperrt='';
+// Im Live-Betrieb liegen Automatik und Plan verschlüsselt im Logbuch (auto.enc, auto-plan.enc)
+async function ladeAnalyse(name,q){const x=await j(LOGURL+name+'.json'+q);if(!x||!x.verschluesselt)return x;
+  if(!nset.topic){autoGesperrt='topic';return null}
+  try{return await entschluesseln(await j(LOGURL+name+'.enc'+q))}catch(e){autoGesperrt='falsch';return null}}
+async function loadAuto(){const q='?'+Math.floor(Date.now()/6e4);autoGesperrt='';
+  try{auto=await ladeAnalyse('auto',q)}catch(e){}
+  try{autoPlan=await ladeAnalyse('auto-plan',q)}catch(e){autoPlan=null}await loadKonto();renderAuto()}
 // Kontostand von Bitvavo: liegt verschlüsselt im öffentlichen Logbuch; entschlüsselt wird nur hier im Browser mit deinem ntfy-Kanal
 async function loadKonto(){
   konto=null;kontoErr='';if(!nset.topic){kontoErr='topic';return}
-  try{const r=await fetch('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/konto.enc?'+Math.floor(Date.now()/6e4));if(!r.ok){kontoErr='keine';return}
-    const e=await r.json(),b64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
-    const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(nset.topic.trim()),'PBKDF2',false,['deriveKey']);
-    const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64(e.salt),iterations:150000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']);
-    konto=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(e.iv)},key,b64(e.data))))}
+  try{const r=await fetch(LOGURL+'konto.enc?'+Math.floor(Date.now()/6e4));if(!r.ok){kontoErr='keine';return}
+    konto=await entschluesseln(await r.json())}
   catch(e){kontoErr='falsch'}}
 function kontoCard(A,f){
   let body;
@@ -803,7 +813,7 @@ function planHtml(A){
   const zeile=o=>{const ok=o.pruefung?.ok!==false,icon=o.status==='ausgeführt'?'✓':!ok?'⛔':P.status==='wartet'?'⏳':'·';
     const cls=o.status==='ausgeführt'?'up':!ok?'down':'muted';
     return `<div class="jrow" style="grid-template-columns:22px 70px 52px minmax(0,1fr)"><b class="${cls}">${icon}</b><span>${o.seite==='kauf'?'Kauf':'Verkauf'}</span><b>${o.coin}</b><span class="muted">${(o.ausgefuehrt?.usdc??o.betrag_usdc).toFixed(2)} $ · ${!ok?o.pruefung.grund:o.pruefung?.warnung?'⚠ '+o.pruefung.warnung:o.grund||''}</span></div>`};
-  const rl=P.rangliste==='gespeichert'?' · Rangliste aus Speicher (CoinGecko nicht erreichbar)':'';
+  const rl=P.rangliste==='gespeichert'?' · Rangliste aus Speicher (CoinGecko und CoinPaprika nicht erreichbar)':P.rangliste==='coinpaprika'?' · Marktkapitalisierung von CoinPaprika (CoinGecko nicht erreichbar)':'';
   return `<div style="display:flex;flex-direction:column;gap:4px;margin-top:4px"><span class="lbl">Plan für den Tagesschluss ${P.tag} · ${st}${rl}</span>
     ${P.orders?.length?P.orders.map(zeile).join(''):'<div class="muted" style="font-size:12px">Keine Orders nötig.</div>'}
     ${P.status==='wartet'?`<div class="posform" style="margin-top:4px"><button type="button" data-auto="ja" class="${autoArm==='ja'?'primary':''}">${autoArm==='ja'?'Wirklich? Nochmals tippen':'Plan ausführen («auto ja»)'}</button><span class="muted" style="font-size:12px">gültig bis 23:59 UTC (00:59 Uhr Schweizer Zeit)</span></div>`:''}</div>`;
@@ -836,7 +846,7 @@ async function autoCmd(k){
   autoNote=ok?`Umschaltung «${({start:'Live starten',papier:'Demo',stopp:'Pausieren',verkaufen:'Alles verkaufen',status:'Status',ja:'Plan ausführen','bestätigen ein':'Bestätigung ein','bestätigen aus':'Bestätigung aus'})[k]||k}» gesendet. Der Bot führt sie beim nächsten Lauf aus (spätestens in 5 Minuten) und bestätigt per Push. Danach zeigt die App den neuen Stand.`:'Senden fehlgeschlagen. Ist unter «Benachrichtigungen» der ntfy-Kanal eingetragen?';renderAuto()}
 function renderAuto(){
   const el=$('#auto');if(!el)return;
-  if(!auto){el.innerHTML='<div class="muted">Noch keine Daten. Die Automatik startet beim nächsten Lauf des Bots.</div>';return}
+  if(!auto){el.innerHTML=`<div class="muted">${autoGesperrt==='topic'?'Live-Daten sind verschlüsselt. Trage unter «Verbindung zum Bot» deinen ntfy-Kanal ein, dann werden sie hier angezeigt.':autoGesperrt==='falsch'?'Live-Daten sind verschlüsselt, und der eingetragene ntfy-Kanal passt nicht.':'Noch keine Daten. Die Automatik startet beim nächsten Lauf des Bots.'}</div>`;return}
   const A=auto,f=d=>new Date(d).toLocaleString('de-CH',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   $('#autoTime').textContent=`Stand ${f(A.stand)}`;
   const mod={papier:'Demo (simuliert)',live:'Live (echtes Geld)',pausiert:'Pausiert'}[A.modus]||A.modus;
@@ -854,7 +864,8 @@ function renderAuto(){
     <span class="num muted">${p?`${p.wert_usdc.toFixed(2)} $ · ${p.anteil_pct}%`:'kein Bestand'}</span><span class="tag ${s.top5?(s.ueber?'win':'open'):'loss'}">${s.top5?(s.ueber?'halten':'USDC'):'nicht Top 5'}</span></div>`}).join('');
   const ord=(A.letzte_orders||[]).slice(0,6).map(o=>`<div class="muted" style="font-size:12px">${f(o.t)} · ${o.side==='buy'?'Kauf':'Verkauf'} ${o.c} ${o.usdc.toFixed(2)} $ zu ${fmtP(o.preis)} $</div>`).join('');
   el.innerHTML=head+autoSwitch(A)+`<div style="display:flex;flex-direction:column;gap:2px;margin-top:12px">${rows}</div>`+(ord?`<div style="margin-top:10px;display:flex;flex-direction:column;gap:2px"><span class="lbl">Letzte Orders</span>${ord}</div>`:'')+
-    `<div class="muted" style="font-size:12px;margin-top:8px">Letzter Handelstag ${A.letzter_handelstag||'–'} · Regeln: ${A.regeln.reserve_pct}% Reserve, ${A.regeln.je_coin_pct}% je Coin, Durchschnitt ${A.regeln.sma_tage} Tage, Band ±${A.regeln.band_pp} Prozentpunkte</div>`;
+    ((A.ausfuehrungen||[]).length?`<div style="margin-top:8px"><span class="lbl">Geprüfte echte Ausführungen</span>${A.ausfuehrungen.slice(0,5).map(x=>`<div class="muted" style="font-size:12px">${x.ok?'✓':'⚠'} ${f(x.t)} · ${x.side==='buy'?'Kauf':'Verkauf'} ${x.c} ${(+x.usdc).toFixed(2)} $ · Gebühr ${(+x.gebuehr).toFixed(4)} ${x.gebuehr_waehrung||''}${x.ok?'':' · '+x.grund}</div>`).join('')}</div>`:'')+
+    `<div class="muted" style="font-size:12px;margin-top:8px">Rangliste: ${A.rangliste==='coinpaprika'?'CoinPaprika (Ersatz)':A.rangliste==='gespeichert'?`gespeichert, ${A.rangliste_alter_std} h alt (beide Quellen nicht erreichbar)`:'CoinGecko'}${A.rangliste!=='gespeichert'&&A.rangliste_alter_std?`, vor ${A.rangliste_alter_std} h abgefragt`:''} · Letzter Handelstag ${A.letzter_handelstag||'–'} · Regeln: ${A.regeln.reserve_pct}% Reserve, ${A.regeln.je_coin_pct}% je Coin, Durchschnitt ${A.regeln.sma_tage} Tage, Band ±${A.regeln.band_pp} Prozentpunkte</div>`;
   el.querySelectorAll('[data-auto]').forEach(b=>b.addEventListener('click',()=>autoCmd(b.dataset.auto)));
 }
 async function loadPaper(){try{paper=await j('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/papier.json?'+Math.floor(Date.now()/6e4))}catch(e){}renderPaper()}

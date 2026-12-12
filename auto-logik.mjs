@@ -20,16 +20,17 @@ export const tagUTC=t=>new Date(t).toISOString().slice(0,10);
 
 // Rangliste: die 5 grössten Coins nach Marktkapitalisierung (CoinGecko) mit liquidem USDC-Markt.
 // cgOk=false heisst: CoinGecko nicht erreichbar → gespeicherte Liste (höchstens 3 Tage alt) oder gar keine.
-export function rangliste({liquid,stable=new Set(),mcap={},cgOk,vol30={},gespeichert=null,jetzt}){
+// quelle: woher die Marktkapitalisierung stammt (coingecko oder als Ersatz coinpaprika)
+export function rangliste({liquid,stable=new Set(),mcap={},cgOk,vol30={},gespeichert=null,jetzt,quelle='coingecko'}){
   const cands=liquid.filter(b=>!stable.has(b));
   if(cgOk){
     const top=[...cands].sort((a,b)=>(mcap[b]||0)-(mcap[a]||0)||(vol30[b]||0)-(vol30[a]||0)).slice(0,AUTO.n);
-    return{top,quelle:'coingecko',speichern:{liste:top,t:jetzt}};
+    return{top,quelle,speichern:{liste:top,t:jetzt,quelle}};
   }
   if(gespeichert&&jetzt-gespeichert.t<=RISK.topMaxAlterTage*DAY){
-    return{top:gespeichert.liste.filter(c=>cands.includes(c)),quelle:'gespeichert',alter_std:Math.round((jetzt-gespeichert.t)/36e5)};
+    return{top:gespeichert.liste.filter(c=>cands.includes(c)),quelle:'gespeichert',ausfall:true,alter_std:Math.round((jetzt-gespeichert.t)/36e5)};
   }
-  return{top:[],quelle:'keine',fehler:'CoinGecko nicht erreichbar und keine gespeicherte Top-5-Liste der letzten 3 Tage'};
+  return{top:[],quelle:'keine',ausfall:true,fehler:'CoinGecko und CoinPaprika nicht erreichbar und keine gespeicherte Top-5-Liste der letzten 3 Tage'};
 }
 
 // Signal je Coin: letzter abgeschlossener Tagesschluss gegenüber dem 50-Tage-Durchschnitt. kerzen = [[zeit_ms, schluss], …]
@@ -146,4 +147,20 @@ export function kalibrierung(paare,klassen=[0,0.1,0.2,0.3,0.4,0.5,0.6,1.01]){
     tabelle.push({von_pct:Math.round(klassen[k]*100),bis_pct:Math.min(100,Math.round(klassen[k+1]*100)),n:t.length,
       vorhergesagt_pct:+(t.reduce((s,x)=>s+x.p,0)/t.length*100).toFixed(1),eingetroffen_pct:+(t.reduce((s,x)=>s+x.y,0)/t.length*100).toFixed(1)})}
   return{n,basisrate_pct:+(basis*100).toFixed(1),brier:+brier.toFixed(4),brier_basis:+ref.toFixed(4),skill:ref>0?+(1-brier/ref).toFixed(3):null,tabelle};
+}
+
+// Prüfung einer echten Ausführung (Antwort von Bitvavo) gegen die Erwartung. Auffälligkeiten → Automatik pausieren.
+// erwartet: {seite, menge (Verkauf), betrag_usdc (Kauf), kurs}
+export const AUSF={maxPreisAbw:0.03,maxGebuehr:0.003,minFuellung:0.9};
+export function pruefeAusfuehrung(erwartet,o){
+  const fa=+o?.filledAmount||0,fq=+o?.filledAmountQuote||0,fee=+o?.feePaid||0,fc=o?.feeCurrency;
+  if(!o||!o.orderId)return{ok:false,grund:'Antwort ohne Order-Nummer'};
+  if(!(fa>0)||!(fq>0))return{ok:false,grund:`Order nicht ausgeführt (Status ${o.status||'unbekannt'})`};
+  const preis=fq/fa;
+  if(erwartet.kurs>0&&Math.abs(preis/erwartet.kurs-1)>AUSF.maxPreisAbw)return{ok:false,grund:`Ausführungskurs ${preis.toPrecision(6)} weicht mehr als ${AUSF.maxPreisAbw*100} % vom erwarteten ${(+erwartet.kurs).toPrecision(6)} ab`};
+  const feeUsdc=fc==='USDC'?fee:fee*preis;
+  if(feeUsdc>fq*AUSF.maxGebuehr)return{ok:false,grund:`Gebühr ${feeUsdc.toFixed(4)} USDC über ${AUSF.maxGebuehr*100} % des Betrags`};
+  if(erwartet.seite==='verkauf'&&erwartet.menge>0&&fa<erwartet.menge*AUSF.minFuellung)return{ok:false,grund:`nur ${fa} von ${erwartet.menge} verkauft`};
+  if(erwartet.seite==='kauf'&&erwartet.betrag_usdc>0&&fq+(fc==='USDC'?fee:0)<erwartet.betrag_usdc*AUSF.minFuellung)return{ok:false,grund:`nur ${fq.toFixed(2)} von ${erwartet.betrag_usdc.toFixed(2)} USDC gekauft`};
+  return{ok:true,preis,gebuehr_usdc:+feeUsdc.toFixed(6)};
 }

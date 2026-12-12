@@ -210,3 +210,22 @@ test('Kalibrierung: Brier-Score, Vergleich mit Basisrate, Tabelle',()=>{
   const schlecht=gut.map(x=>({p:1-x.p,y:x.y}));assert.ok(kalibrierung(schlecht).skill<0);
   assert.equal(kalibrierung([]).n,0);
 });
+
+import {pruefeAusfuehrung} from '../auto-logik.mjs';
+
+test('Ersatzquelle: Rangliste nennt die Quelle der Marktkapitalisierung',()=>{
+  const r=rangliste({liquid:['BTC','ETH'],mcap:{BTC:2,ETH:1},cgOk:true,jetzt:JETZT,quelle:'coinpaprika'});
+  assert.equal(r.quelle,'coinpaprika');assert.equal(r.speichern.quelle,'coinpaprika');
+  assert.equal(rangliste({liquid:['BTC'],cgOk:false,gespeichert:{liste:['BTC'],t:JETZT-D},jetzt:JETZT}).ausfall,true);
+});
+
+test('Echte Ausführung prüfen: normale Order ok, Auffälligkeiten erkannt',()=>{
+  const kauf={seite:'kauf',betrag_usdc:200,kurs:50000};
+  assert.equal(pruefeAusfuehrung(kauf,{orderId:'a',status:'filled',filledAmount:'0.003996',filledAmountQuote:'199.9',feePaid:'0.1',feeCurrency:'USDC'}).ok,true);
+  assert.match(pruefeAusfuehrung(kauf,{orderId:'a',status:'new',filledAmount:'0',filledAmountQuote:'0'}).grund,/nicht ausgeführt/);
+  assert.match(pruefeAusfuehrung(kauf,{orderId:'a',filledAmount:'0.0037',filledAmountQuote:'199.9',feePaid:'0.1',feeCurrency:'USDC'}).grund,/Ausführungskurs/);
+  assert.match(pruefeAusfuehrung(kauf,{orderId:'a',filledAmount:'0.004',filledAmountQuote:'199.9',feePaid:'2',feeCurrency:'USDC'}).grund,/Gebühr/);
+  assert.match(pruefeAusfuehrung(kauf,{orderId:'a',filledAmount:'0.002',filledAmountQuote:'100',feePaid:'0.05',feeCurrency:'USDC'}).grund,/nur 100.00 von 200.00/);
+  assert.match(pruefeAusfuehrung({seite:'verkauf',menge:0.004,kurs:50000},{orderId:'b',filledAmount:'0.002',filledAmountQuote:'100',feePaid:'0.05',feeCurrency:'USDC'}).grund,/nur 0.002 von 0.004/);
+  assert.match(pruefeAusfuehrung(kauf,{}).grund,/Order-Nummer/);
+});
