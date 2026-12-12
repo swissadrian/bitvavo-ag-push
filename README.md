@@ -185,3 +185,12 @@ Jede Order der Automatik geht vor der Ausführung durch eine unabhängige Prüfu
 **Plan:** Vor jeder Ausführung schreibt die Automatik den Plan des Tages nach `analyse/auto-plan.json`, mit jeder Order und dem Ergebnis der Prüfung. Die App zeigt ihn an. Mit «auto bestätigen ein» führt der Bot den Plan erst nach «auto ja» aus (gültig bis 23:59 UTC). Standard ist aus.
 
 **Tests:** Die Tests liegen in `test/` und laufen mit `node --test test/*.test.mjs`. Der Workflow «Tests» führt sie bei jedem Push aus. Zusätzlich lässt der Bot sie bei jeder neuen Version vor dem Handel laufen. Schlagen sie fehl, handelt die Automatik nicht (Notausstieg geht weiterhin).
+
+## Warnung bei Rückgang und Kalibrierung
+
+- **Rückgangs-Warnung:** Liegt der Wert der Automatik 15 % oder mehr unter ihrem Höchststand, kommt ein Push. Danach folgt bei jedem weiteren 5er-Schritt (−20 %, −25 % …) wieder einer. Erholt sich der Wert über −10 %, beginnt die Zählung von vorn. Das ist bewusst nur eine Warnung und kein Stopp, denn die Strategie hatte im Rückwärtstest Rückgänge bis −50 %. Die App zeigt Höchststand und Abstand.
+- **Kalibrierung des Kurzfrist-Modells** (`analyse/kalibrierung.json`, täglich): Der Bot nimmt die live geloggten Trefferwahrscheinlichkeiten, je Markt und Stunde, und vergleicht sie mit dem, was in den 48 Stunden danach passiert ist (Ziel vor Stop?).
+  - **Brier-Score:** 0 ist perfekt.
+  - **Skill:** Vergleich mit einer Vorhersage, die immer nur die Basisrate nennt. Über 0 heisst besser.
+  - Dazu eine Tabelle «gesagt gegen eingetroffen» und die Bilanz der «Starker Kauf»-Signale.
+  - Die App zeigt das im Abschnitt «Lernmodell».

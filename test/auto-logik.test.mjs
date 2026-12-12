@@ -188,3 +188,25 @@ test('Strategie unverändert: gleiche Orders wie die bisherige Logik (200 Zufall
     assert.deepEqual(neu,alteLogik(L),`Lage ${n}`);
   }
 });
+
+import {rueckgangWarnung,kalibrierung} from '../auto-logik.mjs';
+
+test('Rückgangs-Warnung: ab −15 %, dann je 5 Punkte, Neubeginn nach Erholung über −10 %',()=>{
+  let s=rueckgangWarnung({hoch:1000,wert:1100});assert.equal(s.hoch,1100);assert.equal(s.warnen,false);
+  s=rueckgangWarnung({hoch:1000,wert:880,stufe:0});assert.equal(s.warnen,false);              // −12 %
+  s=rueckgangWarnung({hoch:1000,wert:840,stufe:0});assert.equal(s.warnen,true);assert.equal(s.stufe,15);
+  s=rueckgangWarnung({hoch:1000,wert:830,stufe:15});assert.equal(s.warnen,false);             // −17 %: gleiche Stufe
+  s=rueckgangWarnung({hoch:1000,wert:790,stufe:15});assert.equal(s.warnen,true);assert.equal(s.stufe,20);
+  s=rueckgangWarnung({hoch:1000,wert:620,stufe:20});assert.equal(s.stufe,35);                  // grosser Sprung: tiefste Stufe
+  s=rueckgangWarnung({hoch:1000,wert:920,stufe:35});assert.equal(s.stufe,0);                   // erholt (−8 %)
+  s=rueckgangWarnung({hoch:1000,wert:850,stufe:0});assert.equal(s.warnen,true);assert.equal(s.stufe,15);
+});
+
+test('Kalibrierung: Brier-Score, Vergleich mit Basisrate, Tabelle',()=>{
+  const gut=[...Array(80)].map((_,i)=>({p:0.1,y:i<8?1:0})).concat([...Array(20)].map((_,i)=>({p:0.7,y:i<14?1:0})));
+  const k=kalibrierung(gut);
+  assert.equal(k.n,100);assert.equal(k.basisrate_pct,22);assert.ok(k.skill>0,`skill ${k.skill}`);
+  assert.deepEqual(k.tabelle.map(t=>[t.von_pct,t.vorhergesagt_pct,t.eingetroffen_pct]),[[10,10,10],[60,70,70]]);
+  const schlecht=gut.map(x=>({p:1-x.p,y:x.y}));assert.ok(kalibrierung(schlecht).skill<0);
+  assert.equal(kalibrierung([]).n,0);
+});

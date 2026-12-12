@@ -280,6 +280,7 @@ footer{font-size:12px;color:var(--muted);max-width:75ch}
       <p class="muted" style="margin:0;max-width:65ch">Der GitHub-Bot trainiert das Modell täglich auf den Stundenkerzen der letzten 12 oder 24 Monate aller Coins der Beobachtungsliste, je nachdem, was im wöchentlichen Vergleich besser abschneidet. Für jede Kerze prüft er: Hätte ein Kauf nach Abzug der Bitvavo-Gebühren das Ziel vor dem Stop erreicht? Stop-Abstand, Ziel und Haltedauer bestimmt der GitHub-Bot jede Woche neu anhand echter Daten. Daraus lernt es, welche Signale gerade wirklich funktionieren, und gewichtet sie neu. Geprüft wird auf den jüngsten 25 % der Daten (rund 3 Monate), die das Modell beim Test nicht kannte. Bei 15m und 4h lernt die App selbst aus den letzten Wochen.</p>
       <div class="stats" id="mStats"></div>
       <div><span class="lbl">Gelernte Gewichte · rechts = spricht für Kauf, links = dagegen</span><div class="wts" id="mW" style="margin-top:8px"></div></div>
+      <div id="kal"></div>
     </section>
     <section class="panel" aria-label="Signal-Journal">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline"><h2>Signal-Journal</h2><span class="muted">eigene Empfehlungen, live nachverfolgt</span></div>
@@ -495,6 +496,17 @@ function analyze(m,d){
 // Vom GitHub-Bot ermittelter, nach Gebühren bester Trade-Aufbau
 async function loadGeo(){try{const g=await j('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/aktuell.json?'+Date.now());if(g&&g.geo)GEO={...GEO,...g.geo};if(g&&g.merkmale)setFeatSet(g.merkmale)}catch(e){}}
 // Vom Bot täglich auf 12 Monaten trainiertes Modell (nur für die Zeiteinheit, auf der der Bot läuft)
+// Kalibrierung: stimmen die live genannten Trefferwahrscheinlichkeiten mit dem überein, was danach passiert ist?
+async function loadKal(){
+  const el=$('#kal');if(!el)return;let k;
+  try{k=await j('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/kalibrierung.json?'+Math.floor(Date.now()/6e5))}catch(e){el.innerHTML='';return}
+  if(!k||!k.n){el.innerHTML='<span class="lbl">Kalibrierung</span><div class="muted" style="font-size:12px">Noch zu wenige abgeschlossene Vorhersagen.</div>';return}
+  const urteil=k.skill==null?'':k.skill>0.02?`Die Wahrscheinlichkeiten sind etwas besser als die blosse Basisrate (Skill ${k.skill}).`:k.skill>-0.02?`Die Wahrscheinlichkeiten sind nicht besser als die blosse Basisrate (Skill ${k.skill}).`:`Die Wahrscheinlichkeiten sind schlechter als die blosse Basisrate (Skill ${k.skill}) – dem Modell nicht trauen.`;
+  const rows=(k.tabelle||[]).map(t=>`<div class="jrow" style="grid-template-columns:90px 1fr 1fr 60px"><span>${t.von_pct}–${t.bis_pct} %</span><span class="num">gesagt ${t.vorhergesagt_pct} %</span><span class="num ${Math.abs(t.eingetroffen_pct-t.vorhergesagt_pct)<=5?'up':'down'}">eingetroffen ${t.eingetroffen_pct} %</span><span class="num muted">${t.n}</span></div>`).join('');
+  const sk=k.starker_kauf?.n?`«Starker Kauf»: ${k.starker_kauf.n} Fälle, Ziel erreicht in ${k.starker_kauf.trefferquote_pct} %, Ø ${k.starker_kauf.erwartung_r>0?'+':''}${k.starker_kauf.erwartung_r} R.`:'«Starker Kauf»: noch keine abgeschlossenen Fälle.';
+  el.innerHTML=`<span class="lbl">Kalibrierung der live genannten Wahrscheinlichkeiten · ${k.n.toLocaleString('de-CH')} Vorhersagen bis ${new Date(k.zeitraum_bis).toLocaleDateString('de-CH')}</span>
+    <div class="muted" style="font-size:12px;margin:4px 0">Brier-Score ${k.brier} (0 = perfekt; nur Basisrate ${k.basisrate_pct} % vorhersagen: ${k.brier_basis}). ${urteil} ${sk}</div>${rows}`;
+}
 async function loadBotModel(){
   try{const m=await j('https://raw.githubusercontent.com/swissadrian/bitvavo-ag-push/logs/analyse/modell.json?'+Date.now());
     if(!m||m.tf!==TF||!Array.isArray(m.w))return false;
@@ -555,7 +567,7 @@ async function run(force){
     if(full&&!(await loadBotModel()))await trainModel();
     results={};markets.forEach(m=>{if(data[m.market])results[m.market]=analyze(m,data[m.market])});
     journalUpdate();pfUpdate();checkAlerts();
-    loadPaper();loadAuto();
+    loadPaper();loadAuto();loadKal();
     render();renderMood();renderCands();renderModel();renderJournal();renderPf();renderLog();
     if(!selected&&window.innerWidth>900){const best=sorted()[0];if(best)select(best.market)}else if(selected&&!$('#posBox')?.contains(document.activeElement))renderDetail();
     setStat(`${markets.filter(eligible).length} USDC-Märkte (>50k $/24h, >1 Mio. $/30T) · Stand ${new Date().toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})} · Kurse jede Minute, Modell alle 30 Min neu`,'live');
@@ -832,7 +844,8 @@ function renderAuto(){
   const demo=`<div class="acard${A.modus!=='live'?' act':''}"><span class="lbl">${A.modus==='live'?'Automatik · live':A.modus==='pausiert'?'Automatik · pausiert':'Demo · simuliert'}</span>
     <b class="big">${A.wert_usdc.toFixed(2)} $</b><span class="muted">${A.wert_eur.toFixed(2)} € · Start ${A.start_eur} €</span>
     <span><b class="${A.ergebnis_pct>=0?'up':'down'}">${pct(A.ergebnis_pct)}</b> <span class="muted">(${sgn(A.ergebnis_eur)} €)</span></span>
-    <span class="muted">USDC ${A.usdc.toFixed(2)} $ (${A.reserve_pct}%) · ${A.trades} Orders · Gebühren ${A.gebuehren_usdc.toFixed(2)} $</span></div>`;
+    <span class="muted">USDC ${A.usdc.toFixed(2)} $ (${A.reserve_pct}%) · ${A.trades} Orders · Gebühren ${A.gebuehren_usdc.toFixed(2)} $</span>
+    ${A.hoechststand_usdc?`<span class="muted">Höchststand ${A.hoechststand_usdc.toFixed(2)} $ · <b class="${A.rueckgang_pct<=-15?'down':''}">${A.rueckgang_pct}%</b> davon${A.rueckgang_pct<=-15?' (Warnung ab −15 %)':''}</span>`:''}</div>`;
   const head=`<div class="acards">${demo}${kontoCard(A,f)}</div>`;
   const pos=Object.fromEntries((A.positionen||[]).map(p=>[p.coin,p]));
   const coins=[...new Set([...(A.top5||[]),...Object.keys(pos)])];

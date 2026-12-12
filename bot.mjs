@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch} from './auto-logik.mjs';
+import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung} from './auto-logik.mjs';
 const API='https://api.bitvavo.com/v2';
 const CG='https://api.coingecko.com/api/v3';
 const MIN_VOL=50000, MIN_VOL30=1000000;   // > 50k $ am letzten Tag UND > 1 Mio. $ in den letzten 30 Tagen (USDC-Märkte)
@@ -459,6 +459,26 @@ function packModel(m){
     from:new Date(m.from).toISOString(),to:new Date(m.to).toISOString(),tf:m.tf,trained:m.trained,top:m.top,top2:m.top2,merkmale:FEATSET,tage:winDays()};
 }
 // Einmal täglich: 24 Monate laden, wöchentliche Analysen, Modell trainieren und veröffentlichen
+// Kalibrierung des Kurzfrist-Modells mit den live geloggten Wahrscheinlichkeiten (nicht mit Trainingsdaten):
+// je Markt und Stunde die genannte Trefferwahrscheinlichkeit gegen das, was in den 48 h danach passiert ist (Ziel vor Stop?)
+function kalibrierungSchreiben(hist){
+  const H=36e5,cut=Date.now()-GEO.h*H-H,pred=new Map();
+  for(const p of [...files(LOG+'/signale/1h'),...files(LOG+'/signale/lauf')]){if(!/\.csv(\.gz)?$/.test(p))continue;
+    let x;try{x=readCsv(p)}catch(e){continue}
+    const h=x.h.split(','),it=h.indexOf('zeit_utc'),im=h.indexOf('markt'),ip=h.indexOf('treffer_wahrsch'),is=h.indexOf('signal');if(ip<0||im<0)continue;
+    for(const r of x.rows){const c=r.split(','),mk=c[im];if(!hist[mk])continue;
+      const t=Date.parse(c[it].replace(' ','T')+':00Z'),pv=+c[ip];if(!(t<=cut)||!(pv>=0&&pv<=1))continue;
+      pred.set(mk+'|'+Math.floor(t/H)*H,{p:pv,signal:c[is]||''})}}
+  const paare=[];
+  for(const [k,v] of pred){const [mk,hk]=k.split('|'),d=hist[mk];
+    let lo=0,hi=d.ts.length-1;while(lo<hi){const m=(lo+hi+1)>>1;d.ts[m]<=+hk?lo=m:hi=m-1}
+    if(d.ts[lo]>+hk||lo+1>=d.c.length)continue;const o=outcomeG(d,lo,GEO);paare.push({p:v.p,y:o.y,r:o.r,signal:v.signal})}
+  const k=kalibrierung(paare),stark=paare.filter(x=>/Starker Kauf/i.test(x.signal));
+  const out={erstellt:new Date().toISOString(),zeitraum_bis:new Date(cut).toISOString(),handelsaufbau:GEO,...k,
+    starker_kauf:{n:stark.length,trefferquote_pct:stark.length?+(stark.reduce((s,x)=>s+x.y,0)/stark.length*100).toFixed(1):null,erwartung_r:stark.length?+(stark.reduce((s,x)=>s+x.r,0)/stark.length).toFixed(3):null}};
+  fs.mkdirSync(LOG+'/analyse',{recursive:true});fs.writeFileSync(LOG+'/analyse/kalibrierung.json',JSON.stringify(out,null,1));
+  console.log(`Kalibrierung: ${k.n} Vorhersagen, Brier ${k.brier} (Basis ${k.brier_basis}), Skill ${k.skill}`);
+}
 async function longTrain(){
   const t0=Date.now(),c0=bvCount;st.longTryAt=t0;
   const list=markets.filter(eligible).map(m=>m.market);if(!list.includes('BTC'+QS))list.push('BTC'+QS);
@@ -468,6 +488,7 @@ async function longTrain(){
   console.log(`Langzeitverlauf: ${mk} Märkte, ${bars.toLocaleString('de-CH')} Kerzen (bis ${HIST_MAX} Tage), ${bvCount-c0} Abfragen, ${((Date.now()-t0)/1e3).toFixed(0)} s.`);
   if(!hist['BTC'+QS]||mk<3)throw new Error('Langzeitverlauf unvollständig');
   setBtc(hist);await loadFgHistory();loadExtLog();
+  try{kalibrierungSchreiben(hist)}catch(e){console.warn('Kalibrierung',e.message)}
   if(!st.winAt||Date.now()-st.winAt>7*DAY_MS)await windowAB(hist);
   const minTs=Date.now()-winDays()*DAY_MS;let inWin=0;for(const d of Object.values(hist))for(const t of d.ts)if(t>=minTs)inWin++;
   if(!st.geoAt||Date.now()-st.geoAt>7*DAY_MS)await geoAnalysis(hist,minTs);
@@ -852,9 +873,13 @@ async function autoStep(tick24){
   let abgleich=abg?abg.zeilen:null;
   if(rows.length&&B.modus==='live'){try{abgleich=abgleichen(B.pos,B.cash,await autoBalance()).zeilen}catch(e){}}
   const V=value(),startEur=AUTO.start_eur;
+  // Warnung bei grösserem Rückgang vom Höchststand (kein Stopp)
+  const rw=rueckgangWarnung({hoch:B.hoch,wert:V,stufe:B.rueckgangStufe||0});B.hoch=rw.hoch;B.rueckgangStufe=rw.stufe;
+  if(rw.warnen)msgs.push([`Automatik: −${rw.stufe} % vom Höchststand`,`Wert ${V.toFixed(2)} USDC, Höchststand ${rw.hoch.toFixed(2)} USDC (${(rw.rueckgang*100).toFixed(1)} %). Das ist nur eine Warnung: Die Automatik handelt weiter nach ihren Regeln. Aussteigen kannst du mit «Alles verkaufen» in der App.`]);
   const h=new Date().toISOString().slice(0,13).replace('T',' ');if(!B.kurve.length||B.kurve.at(-1).t!==h)B.kurve.push({t:h,usdc:+V.toFixed(2)});if(B.kurve.length>2000)B.kurve=B.kurve.filter((_,i)=>i%2===0);
   const out={stand:new Date().toISOString(),modus:B.modus,schluessel:hasKey,live_konto:!!B.live,konto_test:B.kontoTest?{zeit:new Date(B.kontoTest.t).toISOString(),ok:B.kontoTest.ok,fehler:B.kontoTest.fehler||null}:null,start:new Date(B.start).toISOString(),start_eur:startEur,start_usdc:+B.start_usdc.toFixed(2),
     wert_usdc:+V.toFixed(2),wert_eur:+(V*usdcEur).toFixed(2),ergebnis_eur:+(V*usdcEur-startEur).toFixed(2),ergebnis_pct:+((V/B.start_usdc-1)*100).toFixed(2),
+    hoechststand_usdc:+rw.hoch.toFixed(2),rueckgang_pct:+(rw.rueckgang*100).toFixed(1),
     usdc:+B.cash.toFixed(2),reserve_pct:+(B.cash/V*100).toFixed(1),trades:B.trades,gebuehren_usdc:+B.fees.toFixed(2),letzter_handelstag:B.tag,
     top5:top,rangliste:rang.quelle,bestaetigen:!!B.bestaetigen,plan_status:B.plan?.status||null,tests_ok:testsOk,
     positionen:Object.entries(B.pos).map(([c,q])=>({coin:c,menge:+q.toFixed(8),kurs:books[c]?.bid??null,wert_usdc:+(q*(books[c]?.bid||0)).toFixed(2),anteil_pct:+(q*(books[c]?.bid||0)/V*100).toFixed(1)})),

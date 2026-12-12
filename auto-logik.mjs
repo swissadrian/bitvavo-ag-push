@@ -122,3 +122,28 @@ export function planText(orders){
   if(!orders.length)return'Keine Orders.';
   return orders.map(o=>`${o.pruefung?.ok===false?'⛔ ':''}${o.seite==='kauf'?'Kauf':'Verkauf'} ${o.coin} ${o.betrag_usdc.toFixed(2)} USDC${o.pruefung?.ok===false?` (${o.pruefung.grund})`:''}`).join(' · ');
 }
+
+// Warnung bei grösserem Rückgang vom Höchststand (kein Stopp: die Strategie hatte im Test Rückgänge bis −50 %).
+// Erste Warnung ab −15 %, danach bei jedem weiteren 5er-Schritt (−20, −25 …). Erholt sich der Wert über −10 %, beginnt es von vorn.
+export const WARNUNG={ab:0.15,schritt:0.05,zurueck:0.10};
+export function rueckgangWarnung({hoch,wert,stufe=0}){
+  hoch=Math.max(hoch||0,wert);
+  const rueckgang=hoch>0?wert/hoch-1:0;
+  if(rueckgang>-WARNUNG.zurueck)return{hoch,rueckgang,stufe:0,warnen:false};
+  const tiefe=-rueckgang<WARNUNG.ab?0:Math.round((WARNUNG.ab+Math.floor((-rueckgang-WARNUNG.ab+1e-9)/WARNUNG.schritt)*WARNUNG.schritt)*100);
+  return tiefe>stufe?{hoch,rueckgang,stufe:tiefe,warnen:true}:{hoch,rueckgang,stufe,warnen:false};
+}
+
+// Kalibrierung des Kurzfrist-Modells: stimmen die genannten Trefferwahrscheinlichkeiten mit dem überein, was danach passiert ist?
+// paare = [{p: Wahrscheinlichkeit 0..1, y: 1 = Ziel vor Stop erreicht, sonst 0}]
+// Brier-Score = Mittel von (p − y)²; 0 ist perfekt. Vergleich: immer die Basisrate vorhersagen. Skill > 0 heisst: besser als diese.
+export function kalibrierung(paare,klassen=[0,0.1,0.2,0.3,0.4,0.5,0.6,1.01]){
+  const n=paare.length;if(!n)return{n:0};
+  const basis=paare.reduce((s,x)=>s+x.y,0)/n;
+  const brier=paare.reduce((s,x)=>s+(x.p-x.y)**2,0)/n,ref=paare.reduce((s,x)=>s+(basis-x.y)**2,0)/n;
+  const tabelle=[];
+  for(let k=0;k<klassen.length-1;k++){const t=paare.filter(x=>x.p>=klassen[k]&&x.p<klassen[k+1]);if(!t.length)continue;
+    tabelle.push({von_pct:Math.round(klassen[k]*100),bis_pct:Math.min(100,Math.round(klassen[k+1]*100)),n:t.length,
+      vorhergesagt_pct:+(t.reduce((s,x)=>s+x.p,0)/t.length*100).toFixed(1),eingetroffen_pct:+(t.reduce((s,x)=>s+x.y,0)/t.length*100).toFixed(1)})}
+  return{n,basisrate_pct:+(basis*100).toFixed(1),brier:+brier.toFixed(4),brier_basis:+ref.toFixed(4),skill:ref>0?+(1-brier/ref).toFixed(3):null,tabelle};
+}
