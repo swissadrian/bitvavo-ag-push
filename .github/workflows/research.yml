@@ -3,6 +3,9 @@ name: Rückwärtstest
 on:
   workflow_dispatch:
     inputs:
+      fng_zufall:
+        description: 'Varianten für den Zufallstest (Komma-getrennt)'
+        default: ''
       fng_test:
         description: 'Fear-&-Greed-Test (1 = ja)'
         default: ''
@@ -28,6 +31,7 @@ jobs:
         env:
           RISK_VERGLEICH: ${{ inputs.risk_vergleich }}
           FNG_TEST: ${{ inputs.fng_test }}
+          FNG_ZUFALL: ${{ inputs.fng_zufall }}
         run: node "${{ inputs.skript }}"
       - uses: actions/upload-artifact@v4
         with:

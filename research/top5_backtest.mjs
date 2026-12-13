@@ -101,14 +101,15 @@ if(process.env.FNG_TEST){
     halb_bei_angst_20:(c,j,u)=>u?1:fg[j]<=20?0.5:0,
     erholung_20_35:(c,j,u)=>u||(min14(j)<=20&&fg[j]>=35)?1:0,
     gier_ausstieg_75:(c,j,u)=>u&&fg[j]<75?1:0, gier_ausstieg_80:(c,j,u)=>u&&fg[j]<80?1:0,
-    nur_ueber_und_keine_angst_25:(c,j,u)=>u&&fg[j]>25?1:0};
+    nur_ueber_und_keine_angst_25:(c,j,u)=>u&&fg[j]>25?1:0,
+    nur_ueber_und_keine_angst_15:(c,j,u)=>u&&fg[j]>15?1:0, nur_ueber_und_keine_angst_20:(c,j,u)=>u&&fg[j]>20?1:0, nur_ueber_und_keine_angst_30:(c,j,u)=>u&&fg[j]>30?1:0};
   const k=x=>({ende_eur:x.eur.ende,pro_jahr_eur:x.eur.pro_jahr_pct,pro_jahr_chf:x.chf.pro_jahr_pct,rueckgang:x.eur.max_rueckgang_pct,l12:x.eur.letzte_12_monate_pct,trades:x.trades,jahre_eur:x.eur.jahre});
   const out={fng_tage:fm.size,fng_von:new Date(Math.min(...fm.keys())).toISOString().slice(0,10),varianten:{},zufall:{}};
   for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2020',Date.UTC(2020,0,1)],['ab_2022',Date.UTC(2022,0,1)]]){out.varianten[lab]={};
     for(const [n,f] of Object.entries(R))out.varianten[lab][n]=k(sim({name:n,start,risk:true,regel:n==='basis'?null:f}))}
   // Zufallstest: Index zeitlich verschieben (zyklisch, 120 bis 2400 Tage), Rest gleich. Passt das echte Ergebnis besser als fast alle verschobenen?
   const orig=fg.slice();let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
-  for(const n of ['angst_20','halb_bei_angst_20','erholung_20_35','gier_ausstieg_80']){const werte=[];
+  for(const n of (process.env.FNG_ZUFALL||'angst_20,halb_bei_angst_20,erholung_20_35,gier_ausstieg_80').split(',')){const werte=[];
     for(let r=0;r<150;r++){const sh=120+Math.floor(rnd()*2280);for(let q=0;q<fg.length;q++)fg[q]=orig[(q+sh)%orig.length];
       werte.push(sim({name:'z',start:Date.UTC(2019,0,1),risk:true,regel:R[n]}).eur.pro_jahr_pct)}
     for(let q=0;q<fg.length;q++)fg[q]=orig[q];
