@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung,pruefeAusfuehrung,findeFng} from './auto-logik.mjs';
+import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung,pruefeAusfuehrung,findeFng,marktAmpel} from './auto-logik.mjs';
 const API='https://api.bitvavo.com/v2';
 const CG='https://api.coingecko.com/api/v3';
 const MIN_VOL=50000, MIN_VOL30=1000000;   // > 50k $ am letzten Tag UND > 1 Mio. $ in den letzten 30 Tagen (USDC-Märkte)
@@ -848,6 +848,9 @@ async function autoStep(tick24){
   // Tagesschlüsse (USDC) und 50-Tage-Durchschnitt, nur abgeschlossene Tage
   const sig={};
   for(const c of new Set([...top,...Object.keys(B.pos)])){try{const k=(await j(`${API}/${c}-USDC/candles?interval=1d&limit=${AUTO.sma+5}`)).map(k=>[+k[0],+k[4]]);sig[c]=signal(k,today,top.includes(c))}catch(e){console.warn('Automatik Kerzen',c,e.message)}}
+  // Marktampel: BTC über seinem 100-Tage-Durchschnitt (USDC; falls dort zu wenig Historie: EUR)
+  let ampel={gruen:null,quelle:null};
+  for(const m of ['BTC-USDC','BTC-EUR']){try{const k=(await j(`${API}/${m}/candles?interval=1d&limit=${AUTO.btcSma+10}`)).map(k=>[+k[0],+k[4]]);const a=marktAmpel(k,today);if(a.gruen!==null){ampel={...a,quelle:m};break}}catch(e){console.warn('Marktampel',m,e.message)}}
   const books={};for(const c of new Set([...top,...Object.keys(B.pos),...(B.plan?.orders||[]).map(o=>o.coin)])){try{const b=await j(`${API}/ticker/book?market=${c}-USDC`);books[c]={bid:+b.bid,ask:+b.ask}}catch(e){}}
   const value=()=>wertKassenbuch(B.pos,B.cash,books,sig);
   // Abgleich mit dem echten Konto vor dem Handel (nur live): stimmt er nicht, keine Käufe
@@ -888,15 +891,17 @@ async function autoStep(tick24){
     if(ps==='verfallen'){B.plan.status='verfallen';B.tag=B.plan.tag;schreibePlan(B.plan);msgs.push(['Automatik: Plan verfallen',`Der Plan vom ${B.plan.tag} wurde bis 23:59 UTC nicht bestätigt und nicht ausgeführt. Morgen gibt es einen neuen.`])}
     else if(ps==='ausfuehren'){B.tag=B.plan.tag;saveState();await fuehreAus(B.plan);schreibePlan(B.plan)}
     else if(ps==='kein'&&B.tag!==dayKey){
-      if(rang.quelle==='keine'){                                     // ohne gültige Rangliste nicht handeln, später nochmals versuchen
+      if(ampel.gruen===null){                                         // ohne Marktampel nicht handeln, später nochmals versuchen
+        if(B.ampelWarnTag!==dayKey){B.ampelWarnTag=dayKey;msgs.push(['Automatik: heute noch kein Handel','Die Marktampel (BTC-Tageskurse) konnte nicht berechnet werden. Der Bot versucht es bei den nächsten Läufen wieder.'])}
+      }else if(rang.quelle==='keine'){                                     // ohne gültige Rangliste nicht handeln, später nochmals versuchen
         if(B.cgWarnTag!==dayKey){B.cgWarnTag=dayKey;msgs.push(['Automatik: heute noch kein Handel',rang.fehler+'. Der Bot versucht es bei den nächsten Läufen wieder.'])}
       }else if(Object.keys(sig).length){
-        const orders=planeOrders({pos:B.pos,cash:B.cash,top,sig,books,dec:Object.fromEntries(Object.keys(sig).map(c=>[c,MKD[c+'-USDC']??6])),bal:B.modus==='live'?bal:null});
+        const orders=planeOrders({pos:B.pos,cash:B.cash,top,sig,books,dec:Object.fromEntries(Object.keys(sig).map(c=>[c,MKD[c+'-USDC']??6])),bal:B.modus==='live'?bal:null,ampel:ampel.gruen});
         // Prüfung im Ablauf des Plans: jede Order mit dem Kassenbuch, wie es nach den vorherigen Orders aussähe
         const S={pos:{...B.pos},cash:B.cash};let n=ordersHeute(B);
         for(const o of orders){o.pruefung=pruefeOrder(o,{top,pos:S.pos,cash:S.cash,wert:wertKassenbuch(S.pos,S.cash,books,sig),books,sig,bal:B.modus==='live'?bal:null,ordersHeute:n,abgleichOk:abg?abg.ok:true});
           if(o.pruefung.ok){n++;if(o.seite==='verkauf'){S.pos[o.coin]-=o.menge;if(S.pos[o.coin]<1e-12)delete S.pos[o.coin];S.cash+=o.betrag_usdc*(1-AUTO.fee)}else{S.pos[o.coin]=(S.pos[o.coin]||0)+o.menge;S.cash-=o.betrag_usdc}}}
-        const plan={tag:dayKey,erstellt:new Date().toISOString(),modus:B.modus,rangliste:rang.quelle,top5:top,signale:Object.fromEntries(Object.entries(sig).map(([c,x])=>[c,{ueber:x.ueber,abstand_pct:x.abstand_pct}])),orders,status:'geplant'};
+        const plan={tag:dayKey,erstellt:new Date().toISOString(),modus:B.modus,rangliste:rang.quelle,marktampel:{gruen:ampel.gruen,abstand_pct:ampel.abstand_pct,tage:ampel.tage,quelle:ampel.quelle},top5:top,signale:Object.fromEntries(Object.entries(sig).map(([c,x])=>[c,{ueber:x.ueber,abstand_pct:x.abstand_pct}])),orders,status:'geplant'};
         if(!orders.length){plan.status='nichts zu tun';B.tag=dayKey;B.plan=plan;schreibePlan(plan)}
         else if(B.bestaetigen&&orders.some(o=>o.pruefung.ok)){plan.status='wartet';plan.gueltig_bis=endeTagUTC(jetzt);B.plan=plan;schreibePlan(plan);
           msgs.push([`Automatik: Plan wartet auf «auto ja»`,planText(orders)+'. Gültig bis 23:59 UTC.'])}
@@ -912,6 +917,8 @@ async function autoStep(tick24){
   // Abgleich nach dem Handel für die Anzeige
   let abgleich=abg?abg.zeilen:null;
   if(rows.length&&B.modus==='live'){try{abgleich=abgleichen(B.pos,B.cash,await autoBalance()).zeilen}catch(e){}}
+  if(ampel.gruen!==null&&B.ampel!==undefined&&B.ampel!==ampel.gruen)msgs.push([`Automatik: Marktampel ${ampel.gruen?'grün':'rot'}`,ampel.gruen?`BTC schliesst über seinem ${ampel.tage}-Tage-Durchschnitt (${ampel.abstand_pct>0?'+':''}${ampel.abstand_pct} %). Coins über ihrem 50-Tage-Durchschnitt werden wieder gekauft.`:`BTC schliesst unter seinem ${ampel.tage}-Tage-Durchschnitt (${ampel.abstand_pct} %). Die Automatik hält keine Coins, alles bleibt in USDC.`]);
+  if(ampel.gruen!==null)B.ampel=ampel.gruen;
   const V=value(),startEur=AUTO.start_eur;
   // Warnung bei grösserem Rückgang vom Höchststand (kein Stopp)
   const rw=rueckgangWarnung({hoch:B.hoch,wert:V,stufe:B.rueckgangStufe||0});B.hoch=rw.hoch;B.rueckgangStufe=rw.stufe;
@@ -921,9 +928,10 @@ async function autoStep(tick24){
     wert_usdc:+V.toFixed(2),wert_eur:+(V*usdcEur).toFixed(2),ergebnis_eur:+(V*usdcEur-startEur).toFixed(2),ergebnis_pct:+((V/B.start_usdc-1)*100).toFixed(2),
     hoechststand_usdc:+rw.hoch.toFixed(2),rueckgang_pct:+(rw.rueckgang*100).toFixed(1),
     usdc:+B.cash.toFixed(2),reserve_pct:+(B.cash/V*100).toFixed(1),trades:B.trades,gebuehren_usdc:+B.fees.toFixed(2),letzter_handelstag:B.tag,
+    marktampel:{gruen:ampel.gruen,schluss:ampel.schluss,sma:ampel.sma,tage:ampel.tage,abstand_pct:ampel.abstand_pct,quelle:ampel.quelle},
     top5:top,rangliste:rang.quelle,rangliste_ausfall:!!rang.ausfall,rangliste_alter_std:rang.alter_std??0,ausfuehrungen:(B.ausfuehrungen||[]).slice(-10).reverse(),bestaetigen:!!B.bestaetigen,plan_status:B.plan?.status||null,tests_ok:testsOk,
     positionen:Object.entries(B.pos).map(([c,q])=>({coin:c,menge:+q.toFixed(8),kurs:books[c]?.bid??null,wert_usdc:+(q*(books[c]?.bid||0)).toFixed(2),anteil_pct:+(q*(books[c]?.bid||0)/V*100).toFixed(1)})),
-    signale:sig,abgleich,regeln:{reserve_pct:AUTO.reserve*100,je_coin_pct:+((1-AUTO.reserve)/AUTO.n*100).toFixed(1),sma_tage:AUTO.sma,band_pp:AUTO.band*100,gebuehr_pct:AUTO.fee*100},
+    signale:sig,abgleich,regeln:{reserve_pct:AUTO.reserve*100,je_coin_pct:+((1-AUTO.reserve)/AUTO.n*100).toFixed(1),sma_tage:AUTO.sma,btc_sma_tage:AUTO.btcSma,band_pp:AUTO.band*100,gebuehr_pct:AUTO.fee*100},
     letzte_orders:B.log.slice(-20).reverse(),kurve:B.kurve.slice(-500)};
   schreibeAnalyse('auto',out,!!B.live);
   if(B.statusPush){delete B.statusPush;msgs.push([`Automatik: ${B.modus}`,`Wert ${V.toFixed(2)} USDC (${(V*usdcEur).toFixed(2)} €, ${out.ergebnis_pct>=0?'+':''}${out.ergebnis_pct}%). Top 5: ${top.map(c=>`${c}${sig[c]?.ueber?' ↑':' ↓'}`).join(', ')}. USDC ${B.cash.toFixed(2)}.`])}

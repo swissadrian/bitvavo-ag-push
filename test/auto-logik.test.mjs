@@ -239,3 +239,21 @@ test('findeFng: liest CoinMarketCap-, CoinGecko- und Alternative.me-Formen', ()=
   assert.equal(findeFng({data:{total_market_cap:{eur:12345},market_cap_percentage:{btc:58}}}),null);
   assert.equal(findeFng(null),null);
 });
+
+import {marktAmpel} from '../auto-logik.mjs';
+test('Marktampel: BTC über / unter dem 100-Tage-Durchschnitt, zu wenige Daten', ()=>{
+  const k=(a,d,n=110)=>Array.from({length:n},(_,i)=>[HEUTE-(n-i)*864e5,a+d*i]);
+  const g=marktAmpel(k(50000,100),HEUTE);assert.equal(g.gruen,true);assert.equal(g.tage,100);assert.ok(g.abstand_pct>0);
+  assert.equal(marktAmpel(k(90000,-300),HEUTE).gruen,false);
+  assert.equal(marktAmpel(k(50000,100,60),HEUTE).gruen,null,'unter 100 Tagen: unbekannt');
+  assert.equal(marktAmpel([...k(50000,100),[HEUTE,1]],HEUTE).schluss,50000+100*109,'heutige, offene Kerze zählt nicht');
+});
+test('Marktampel rot: keine Käufe, Bestände werden verkauft – mit Grund', ()=>{
+  const L=lage();const gruen=planeOrders(L);assert.ok(gruen.some(o=>o.seite==='kauf'));
+  const L2=lage();L2.pos={...L2.pos,BTC:0.001,ETH:0.05};L2.books.BTC??=book(L2.sig.BTC.schluss);
+  const rot=planeOrders({...L2,ampel:false});
+  assert.ok(!rot.some(o=>o.seite==='kauf'),'keine Käufe bei Rot');
+  const vk=rot.filter(o=>o.seite==='verkauf');assert.ok(vk.length>=1);
+  for(const o of vk)if(L2.sig[o.coin]?.ueber&&L2.top.includes(o.coin))assert.match(o.grund,/Marktampel rot/);
+  assert.deepEqual(planeOrders({...lage(),ampel:null}),planeOrders(lage()),'unbekannt wird im Plan wie grün behandelt (Bot handelt dann gar nicht)');
+});

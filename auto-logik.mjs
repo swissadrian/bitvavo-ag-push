@@ -2,7 +2,7 @@
 // bot.mjs holt die Daten (Kurse, Kerzen, Kontostand, CoinGecko) und ruft diese Funktionen auf.
 
 // Strategie (unverändert)
-export const AUTO={start_eur:1000,reserve:0.05,n:5,sma:50,band:0.05,minOrder:5,fee:0.0005,umtausch:0.001,operatorId:20261104};
+export const AUTO={start_eur:1000,reserve:0.05,n:5,sma:50,btcSma:100,band:0.05,minOrder:5,fee:0.0005,umtausch:0.001,operatorId:20261104};
 
 // Unabhängige Risikoprüfung: jede Order muss diese Grenzen einhalten, sonst wird sie nicht ausgeführt
 export const RISK={
@@ -40,19 +40,28 @@ export function signal(kerzen,heute,top5=false){
   return{schluss:last,sma50:sma,ueber:last>sma,abstand_pct:sma?+((last/sma-1)*100).toFixed(2):null,tag:r.length?tagUTC(r.at(-1)[0]):null,top5};
 }
 
+// Marktampel (seit 13.12.2026): BTC-Tagesschluss über seinem 100-Tage-Durchschnitt = grün.
+// Bei Rot hält die Automatik keinen Coin, alles bleibt in USDC. Zu wenige Daten: gruen=null (dann wird nicht gehandelt).
+export function marktAmpel(kerzen,heute,N=AUTO.btcSma){
+  const r=kerzen.filter(k=>k[0]<heute).sort((a,b)=>a[0]-b[0]);
+  const cl=r.map(k=>k[1]),last=cl.at(-1),sma=cl.length>=N&&cl.slice(-N).every(v=>v>0)?cl.slice(-N).reduce((s,v)=>s+v,0)/N:NaN;
+  const ok=last>0&&sma>0;
+  return{gruen:ok?last>sma:null,schluss:last??null,sma:ok?+sma.toFixed(2):null,tage:N,abstand_pct:ok?+((last/sma-1)*100).toFixed(2):null,tag:r.length?tagUTC(r.at(-1)[0]):null};
+}
+
 export const wertKassenbuch=(pos,cash,books,sig={})=>cash+Object.entries(pos).reduce((s,[c,q])=>s+q*(books[c]?.bid||sig[c]?.schluss||0),0);
 
 // Plan des Tages, gleiche Regeln wie bisher: zuerst verkaufen (nicht mehr gewünscht oder übergewichtet),
 // dann kaufen (neu oder untergewichtet), 19 % je Coin, Band 5 Punkte, Reserve 5 %, Mindestorder 5 USDC.
 // Live: Mengen zusätzlich durch das echte Konto begrenzt (bal). Erlöse der Verkäufe werden geschätzt (Geldkurs − Gebühr).
-export function planeOrders({pos,cash,top,sig,books,dec={},bal=null}){
-  const want=new Set(top.filter(c=>sig[c]?.ueber)),w=(1-AUTO.reserve)/AUTO.n;
+export function planeOrders({pos,cash,top,sig,books,dec={},bal=null,ampel=true}){
+  const want=new Set(ampel===false?[]:top.filter(c=>sig[c]?.ueber)),w=(1-AUTO.reserve)/AUTO.n;
   const S={pos:{...pos},cash},orders=[];let balU=bal?(bal.USDC||0):Infinity;
   const V=()=>wertKassenbuch(S.pos,S.cash,books,sig);
   for(const [c,q] of Object.entries(pos)){const bk=books[c];if(!bk)continue;
     const v=V(),cur=S.pos[c]*bk.bid;let amt,grund;
     if(want.has(c)){amt=cur-v*w>v*AUTO.band?(cur-v*w)/bk.bid:0;grund='übergewichtet, auf 19 % zurück'}
-    else{amt=S.pos[c];grund=!top.includes(c)?'nicht mehr in den Top 5':'unter dem 50-Tage-Durchschnitt'}
+    else{amt=S.pos[c];grund=!top.includes(c)?'nicht mehr in den Top 5':!sig[c]?.ueber?'unter dem 50-Tage-Durchschnitt':'Marktampel rot (BTC unter dem 100-Tage-Durchschnitt)'}
     if(bal)amt=Math.min(amt,bal[c]||0);amt=floorDec(amt,dec[c]??6);
     if(amt>0&&amt*bk.bid>=AUTO.minOrder){const erl=amt*bk.bid*(1-AUTO.fee);
       orders.push({seite:'verkauf',coin:c,markt:c+'-USDC',menge:amt,kurs:bk.bid,betrag_usdc:+(amt*bk.bid).toFixed(2),grund});
