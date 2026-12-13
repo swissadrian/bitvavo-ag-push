@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung,pruefeAusfuehrung} from './auto-logik.mjs';
+import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung,pruefeAusfuehrung,findeFng} from './auto-logik.mjs';
 const API='https://api.bitvavo.com/v2';
 const CG='https://api.coingecko.com/api/v3';
 const MIN_VOL=50000, MIN_VOL30=1000000;   // > 50k $ am letzten Tag UND > 1 Mio. $ in den letzten 30 Tagen (USDC-Märkte)
@@ -331,6 +331,22 @@ async function log1m(){
 const HO=['zeit_utc','markt','bid','ask','spread_pct','tiefe_1pct_kauf_eur','tiefe_1pct_verkauf_eur','tiefe_2pct_kauf_eur','tiefe_2pct_verkauf_eur','ungleichgewicht_1pct'];
 const HST=['zeit_utc','markt','fear_greed','fear_greed_text','marktkap_eur','marktkap_24h_pct','btc_dominanz','eth_dominanz','trending'];
 const hourKey=t=>Math.floor(t/HOUR)*HOUR;
+/* Fear & Greed der drei Anbieter einmal pro Tag (UTC) festhalten: Alternative.me, CoinMarketCap, CoinGecko.
+   Nur Beobachtung, kein Einfluss auf den Handel. Datei: stimmung/fng-taeglich.csv im Logbuch.
+   Geschrieben wird, sobald alle drei da sind, spätestens ab 06 UTC mit dem, was vorhanden ist. */
+const FNGK=['datum_utc','zeit_utc','alternative_me','alternative_me_text','coinmarketcap','coinmarketcap_text','coingecko','coingecko_text'];
+const FNG_DATEI='stimmung/fng-taeglich.csv';
+async function fngTaeglich(now,fg,fgTxt,g){
+  const tag=new Date(now).toISOString().slice(0,10),f=LOG+'/'+FNG_DATEI;
+  if(fs.existsSync(f)&&fs.readFileSync(f,'utf8').includes('\n'+tag+','))return;   // heute schon eingetragen
+  let cmc=null,cgk=findeFng(g);
+  try{cmc=findeFng(await j('https://pro-api.coinmarketcap.com/public-api/v3/fear-and-greed/latest',2))}catch(e){console.warn('CoinMarketCap Fear & Greed:',e.message)}
+  if(!cgk&&g)console.log('CoinGecko global ohne Fear & Greed, Felder:',Object.keys(g).join(' '));
+  const alle=fg!=null&&cmc&&cgk;
+  if(!alle&&new Date(now).getUTCHours()<6){console.log(`Fear & Greed täglich: noch unvollständig (AM ${fg??'–'}, CMC ${cmc?.wert??'–'}, CG ${cgk?.wert??'–'}), später nochmals`);return}
+  appendCsv(FNG_DATEI,FNGK,[[tag,iso(now),fg??'',fgTxt||'',cmc?.wert??'',cmc?.text||'',cgk?.wert??'',cgk?.text||'']]);
+  console.log(`Fear & Greed ${tag}: Alternative.me ${fg??'–'}, CoinMarketCap ${cmc?.wert??'–'}, CoinGecko ${cgk?.wert??'–'}`);
+}
 async function logExt(){
   const now=Date.now(),t=iso(now),h=hourKey(now),live={zeit:new Date(now).toISOString(),stunde:h,orderbuch:{},stimmung:null,trending:[]};
   // Stimmung: Fear & Greed (mit Verlauf der letzten 60 Tage), CoinGecko global und Trending
@@ -339,6 +355,7 @@ async function logExt(){
   try{g=(await j(CG+'/global',2)).data}catch(e){console.warn('CoinGecko global:',e.message)}
   try{tr=(await j(CG+'/search/trending',2)).coins.map(c=>String(c.item.symbol).toUpperCase())}catch(e){console.warn('CoinGecko Trending:',e.message)}
   const chg=g?.market_cap_change_percentage_24h_usd,dom=g?.market_cap_percentage?.btc;
+  await fngTaeglich(now,fg,fgTxt,g).catch(e=>console.warn('Fear & Greed täglich:',e.message));
   if(g||tr||fg!=null){
     appendCsv(hourFile(TIERS.stimmung[0].dir,now),HST,[[t,'GESAMT',fg??'',fgTxt,g?Math.round(g.total_market_cap?.eur||0):'',chg!=null?chg.toFixed(3):'',dom!=null?dom.toFixed(3):'',g?.market_cap_percentage?.eth!=null?g.market_cap_percentage.eth.toFixed(3):'',(tr||[]).join(' ')]]);
     loadExtLog(['stimmung'],now-26*HOUR);                                   // für die 24h-Änderung der Dominanz

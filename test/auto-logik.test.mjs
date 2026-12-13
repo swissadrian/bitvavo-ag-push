@@ -229,3 +229,13 @@ test('Echte Ausführung prüfen: normale Order ok, Auffälligkeiten erkannt',()=
   assert.match(pruefeAusfuehrung({seite:'verkauf',menge:0.004,kurs:50000},{orderId:'b',filledAmount:'0.002',filledAmountQuote:'100',feePaid:'0.05',feeCurrency:'USDC'}).grund,/nur 0.002 von 0.004/);
   assert.match(pruefeAusfuehrung(kauf,{}).grund,/Order-Nummer/);
 });
+
+import {findeFng} from '../auto-logik.mjs';
+test('findeFng: liest CoinMarketCap-, CoinGecko- und Alternative.me-Formen', ()=>{
+  assert.deepEqual(findeFng({data:{value:7,value_classification:'Extreme fear',update_time:'x'},status:{error_code:'0'}}),{wert:7,text:'Extreme fear'});
+  assert.deepEqual(findeFng({data:{total_market_cap:{eur:1},fear_and_greed:{value:15,sentiment:'extreme_fear'}}}),{wert:15,text:'extreme_fear'});
+  assert.deepEqual(findeFng({data:{fear_greed_index:'44'}}),{wert:44,text:''});
+  assert.deepEqual(findeFng({data:[{value:'5',value_classification:'Extreme Fear',timestamp:'1'}]}),{wert:5,text:'Extreme Fear'});
+  assert.equal(findeFng({data:{total_market_cap:{eur:12345},market_cap_percentage:{btc:58}}}),null);
+  assert.equal(findeFng(null),null);
+});

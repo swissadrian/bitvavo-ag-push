@@ -75,6 +75,7 @@ Die Kurse im Logbuch sind eine Kopie dessen, was Bitvavo jederzeit wieder liefer
 
 - **Orderbuch** je Coin: Spread, Markttiefe ±1 % und ±2 % in der Handelswährung (Kauf- und Verkaufsseite), Ungleichgewicht zwischen Kauf- und Verkaufsaufträgen.
 - **Marktstimmung:** Fear & Greed, Gesamt-Marktkapitalisierung und ihre 24h-Veränderung, BTC- und ETH-Dominanz, die Trending-Liste von CoinGecko.
+- **Fear & Greed im Vergleich:** einmal pro Tag die Werte von Alternative.me, CoinMarketCap (öffentlicher Zugang ohne Schlüssel) und CoinGecko in `stimmung/fng-taeglich.csv`. Nur zur Beobachtung, ohne Einfluss auf den Handel; die Datei wird nie ausgedünnt (etwa 20 KB pro Jahr).
 
 Jede Woche prüft der Bot jede Merkmalgruppe einzeln: einmal mit, einmal ohne, auf denselben unbekannten Testdaten nach Gebühren. Eine Gruppe wird nur genutzt, wenn sie die Vorhersage spürbar verbessert. Fear & Greed gibt es rückwirkend seit 2018, das wird sofort geprüft. Orderbuch und CoinGecko werden ab 90 gesammelten Tagen geprüft. Bis dahin steht in `analyse/merkmale.csv` «wartet (x/90 Tage)».
 

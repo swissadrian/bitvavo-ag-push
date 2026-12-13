@@ -164,3 +164,22 @@ export function pruefeAusfuehrung(erwartet,o){
   if(erwartet.seite==='kauf'&&erwartet.betrag_usdc>0&&fq+(fc==='USDC'?fee:0)<erwartet.betrag_usdc*AUSF.minFuellung)return{ok:false,grund:`nur ${fq.toFixed(2)} von ${erwartet.betrag_usdc.toFixed(2)} USDC gekauft`};
   return{ok:true,preis,gebuehr_usdc:+feeUsdc.toFixed(6)};
 }
+
+/* ---------- Fear & Greed aus beliebigen Antworten lesen (CoinMarketCap, CoinGecko) ----------
+   Sucht in einer verschachtelten Antwort den ersten Zahlenwert 0..100 unter einem Schlüssel mit
+   «fear»/«greed» oder «value», plus die Klassifizierung, falls vorhanden. Gibt null zurück, wenn nichts passt. */
+export function findeFng(obj,tiefe=0){
+  if(!obj||typeof obj!=='object'||tiefe>5)return null;
+  const zahl=v=>{const n=typeof v==='string'&&v.trim()!==''?+v:v;return typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=100?n:null};
+  const text=o=>{for(const k of ['value_classification','classification','sentiment','label'])if(typeof o[k]==='string')return o[k];return ''};
+  const eintrag=Array.isArray(obj)?null:obj;
+  if(eintrag){
+    for(const k of Object.keys(eintrag))if(/fear|greed/i.test(k)){const v=eintrag[k];
+      const n=zahl(v);if(n!=null)return{wert:n,text:text(eintrag)};
+      const tief=findeFng(v,tiefe+1);if(tief)return tief}
+    for(const k of ['value','score','index']){const n=zahl(eintrag[k]);if(n!=null&&(tiefe>0||text(eintrag)))return{wert:n,text:text(eintrag)}}
+  }
+  const kinder=Array.isArray(obj)?obj.slice(0,1):Object.values(obj);
+  for(const v of kinder){const r=findeFng(v,tiefe+1);if(r)return r}
+  return null;
+}
