@@ -50,7 +50,9 @@ for(const c of coins){
 // Reihen je Coin
 const A={};for(const c of coins){const m=P[c],o=[],cl=[];for(const t of days){const x=m.get(t);o.push(x?x.o:NaN);cl.push(x?x.c:NaN)}
   const sma=N=>{const a=new Array(days.length).fill(NaN);for(let i=N-1;i<days.length;i++){let s=0,ok=true;for(let j=i-N+1;j<=i;j++){if(!(cl[j]>0)){ok=false;break}s+=cl[j]}if(ok)a[i]=s/N}return a};
-  A[c]={o,c:cl,sma:{40:sma(40),50:sma(50),60:sma(60)}}}
+  const rsi=new Array(days.length).fill(NaN);{let ag=0,al=0,n=0;for(let i=1;i<days.length;i++){if(!(cl[i]>0&&cl[i-1]>0)){n=0;ag=al=0;continue}const d=cl[i]-cl[i-1],g=Math.max(d,0),l=Math.max(-d,0);
+    if(n<14){ag+=g/14;al+=l/14;n++;if(n===14)rsi[i]=al===0?100:100-100/(1+ag/al)}else{ag=(ag*13+g)/14;al=(al*13+l)/14;rsi[i]=al===0?100:100-100/(1+ag/al)}}}
+  A[c]={o,c:cl,sma:{40:sma(40),50:sma(50),60:sma(60)},rsi}}
 
 const BITVAVO_USDC=new Set(['BTC','ETH','XRP','SOL','ADA']);   // heute gegen USDC mit > 50k $/Tag handelbar
 // risk=true: Risikoprüfung wie im Bot (auto-logik.mjs, RISK) – soweit mit Tageskerzen nachbildbar (kein Spread, kein Kontoabgleich)
@@ -115,6 +117,45 @@ if(process.env.FNG_TEST){
     for(let q=0;q<fg.length;q++)fg[q]=orig[q];
     werte.sort((a,b)=>a-b);const echt=out.varianten.ab_2019[n].pro_jahr_eur;
     out.zufall[n]={echt,median_zufall:werte[75],p10:werte[15],p90:werte[135],anteil_zufall_besser_pct:+(werte.filter(x=>x>=echt).length/werte.length*100).toFixed(1)}}
+  console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
+if(process.env.CONTRA_TEST){
+  // Antizyklisch: kaufen bei Angst (+ RSI überverkauft), verkaufen bei Gier (+ RSI überkauft). Nur Long, kein Hebel.
+  // Regeln mit Zustand je Coin (gehalten bis zum Verkaufssignal); für jeden Lauf neu erzeugt.
+  const fr=await get('https://api.alternative.me/fng/?limit=0&format=json');const fm=new Map();
+  for(const x of fr?.data||[])fm.set(Math.floor(+x.timestamp*1000/D)*D,+x.value);
+  const fg=[];{let last=NaN;for(const t of days){if(fm.has(t))last=fm.get(t);fg.push(last)}}
+  const R=c=>A[c].rsi;
+  // kauf(c,j) / verkauf(c,j,tageSeitKauf,einstieg) → true/false
+  const zust=(kauf,verkauf)=>()=>{const h=new Map();return(c,j)=>{const z=h.get(c);
+    if(z){if(verkauf(c,j,j-z.j,z.p)){h.delete(c);return 0}return 1}
+    if(kauf(c,j)){h.set(c,{j,p:A[c].c[j]});return 1}return 0}};
+  // Mischung: Trendregel plus antizyklischer Zukauf, der bis zum Ausstieg gehalten wird
+  const misch=(kauf,verkauf)=>()=>{const f=zust(kauf,verkauf)();return(c,j,u)=>{const k=f(c,j);return u||k?1:0}};
+  const V={
+    rsi_30_70:zust((c,j)=>R(c)[j]<30,(c,j)=>R(c)[j]>70),
+    fg_25_75:zust((c,j)=>fg[j]<=25,(c,j)=>fg[j]>=75),
+    fg_45_75:zust((c,j)=>fg[j]<45,(c,j)=>fg[j]>=75),
+    fg25_rsi30__fg75_oder_rsi70:zust((c,j)=>fg[j]<=25&&R(c)[j]<30,(c,j)=>fg[j]>=75||R(c)[j]>70),
+    fg25_rsi30__fg75_und_rsi70:zust((c,j)=>fg[j]<=25&&R(c)[j]<30,(c,j)=>fg[j]>=75&&R(c)[j]>70),
+    fg25_rsi35__fg75_oder_rsi70:zust((c,j)=>fg[j]<=25&&R(c)[j]<35,(c,j)=>fg[j]>=75||R(c)[j]>70),
+    fg20_rsi30__fg80_oder_rsi75:zust((c,j)=>fg[j]<=20&&R(c)[j]<30,(c,j)=>fg[j]>=80||R(c)[j]>75),
+    fg45_rsi35__fg75_oder_rsi70:zust((c,j)=>fg[j]<45&&R(c)[j]<35,(c,j)=>fg[j]>=75||R(c)[j]>70),
+    fg25_rsi30__fg75_oder_rsi70_stop20:zust((c,j)=>fg[j]<=25&&R(c)[j]<30,(c,j,t,p)=>fg[j]>=75||R(c)[j]>70||A[c].c[j]<p*0.8),
+    trend_plus_kontra_rsi55_20t:misch((c,j)=>fg[j]<=25&&R(c)[j]<30,(c,j,t)=>R(c)[j]>55||t>=20),
+    trend_plus_kontra_bis_trend:misch((c,j)=>fg[j]<=25&&R(c)[j]<30,(c,j,t)=>A[c].c[j]>A[c].sma[50][j]||t>=60),
+  };
+  const k=x=>({pro_jahr_eur:x.eur.pro_jahr_pct,rueckgang:x.eur.max_rueckgang_pct,l12:x.eur.letzte_12_monate_pct,trades:x.trades,ende_eur:x.eur.ende,jahre_eur:x.eur.jahre});
+  const out={fng_von:new Date(Math.min(...fm.keys())).toISOString().slice(0,10),varianten:{},zufall:{}};
+  for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2020',Date.UTC(2020,0,1)],['ab_2022',Date.UTC(2022,0,1)]]){out.varianten[lab]={
+      basis:k(sim({name:'b',start,risk:true})),top5_halten:k(sim({name:'h',start,risk:true,filter:false}))};
+    for(const [n,f] of Object.entries(V))out.varianten[lab][n]=k(sim({name:n,start,risk:true,regel:f()}))}
+  // Zufallstest: Fear & Greed zeitlich verschieben (RSI bleibt echt)
+  const orig=fg.slice();let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  for(const n of ['fg_25_75','fg25_rsi30__fg75_oder_rsi70','fg25_rsi30__fg75_und_rsi70','trend_plus_kontra_rsi55_20t']){const werte=[];
+    for(let r=0;r<100;r++){const sh=120+Math.floor(rnd()*2280);for(let q=0;q<fg.length;q++)fg[q]=orig[(q+sh)%orig.length];
+      werte.push(sim({name:'z',start:Date.UTC(2019,0,1),risk:true,regel:V[n]()}).eur.pro_jahr_pct)}
+    for(let q=0;q<fg.length;q++)fg[q]=orig[q];werte.sort((a,b)=>a-b);const echt=out.varianten.ab_2019[n].pro_jahr_eur;
+    out.zufall[n]={echt,median_zufall:werte[50],p10:werte[10],p90:werte[90],anteil_zufall_besser_pct:+(werte.filter(x=>x>=echt).length).toFixed(0)}}
   console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
 if(process.env.RISK_VERGLEICH){const v={};for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2020',Date.UTC(2020,0,1)]]){
   const ohne=sim({name:'ohne Risikoprüfung',start}),mit=sim({name:'mit Risikoprüfung',start,risk:true});
