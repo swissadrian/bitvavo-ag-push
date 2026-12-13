@@ -6,6 +6,9 @@ on:
       fng_zufall:
         description: 'Varianten für den Zufallstest (Komma-getrennt)'
         default: ''
+      cmc_robust:
+        description: 'CMC-Test: Robustheit BTC-Filter (1 = ja)'
+        default: ''
       cmc_test:
         description: 'Faktoren aus der CMC-Übersicht (1 = ja)'
         default: ''
@@ -39,6 +42,7 @@ jobs:
           FNG_TEST: ${{ inputs.fng_test }}
           CONTRA_TEST: ${{ inputs.contra_test }}
           CMC_TEST: ${{ inputs.cmc_test }}
+          CMC_ROBUST: ${{ inputs.cmc_robust }}
           FNG_ZUFALL: ${{ inputs.fng_zufall }}
         run: node "${{ inputs.skript }}"
       - uses: actions/upload-artifact@v4

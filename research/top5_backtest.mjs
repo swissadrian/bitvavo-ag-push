@@ -158,6 +158,13 @@ if(process.env.CMC_TEST){
     for(const [n,f] of Object.entries(V))out.varianten[lab][n]=k(sim({name:n,start,risk:true,regel:f}))}
   // Empfindlichkeit der Basis: andere Durchschnitte (zum Vergleich der Streuung)
   out.basis_N={};for(const N of [40,50,60])out.basis_N[N]=k(sim({name:'n',N,start:Date.UTC(2019,0,1),risk:true}));
+  if(process.env.CMC_ROBUST){const r={};const bs={};for(const L of [30,40,50,60,75,100,150,200])bs[L]=smaX(B.c,L);
+    for(const N of [40,50,60])for(const L of [30,40,50,60,75,100,150,200])for(const [m,f] of [['aus',(c,j,u)=>u&&B.c[j]>bs[L][j]?1:0],['halb',(c,j,u)=>u?(B.c[j]>bs[L][j]?1:0.5):0]]){
+      const x={};for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2022',Date.UTC(2022,0,1)],['ab_2024',Date.UTC(2024,0,1)]])x[lab]=k(sim({name:'r',N,start,risk:true,regel:f}));
+      r[`N${N}_btc${L}_${m}`]={p19:x.ab_2019.pro_jahr_eur,dd:x.ab_2019.rueckgang,p22:x.ab_2022.pro_jahr_eur,p24:x.ab_2024.pro_jahr_eur,jahre:x.ab_2019.jahre_eur}}
+    for(const N of [40,50,60]){const x={};for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2022',Date.UTC(2022,0,1)],['ab_2024',Date.UTC(2024,0,1)]])x[lab]=k(sim({name:'r',N,start,risk:true}));
+      r[`N${N}_ohne`]={p19:x.ab_2019.pro_jahr_eur,dd:x.ab_2019.rueckgang,p22:x.ab_2022.pro_jahr_eur,p24:x.ab_2024.pro_jahr_eur,jahre:x.ab_2019.jahre_eur}}
+    out.robust=r}
   console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
 if(process.env.CONTRA_TEST){
   // Antizyklisch: kaufen bei Angst (+ RSI überverkauft), verkaufen bei Gier (+ RSI überkauft). Nur Long, kein Hebel.
