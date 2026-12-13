@@ -49,18 +49,31 @@ export function marktAmpel(kerzen,heute,N=AUTO.btcSma){
   return{gruen:ok?last>sma:null,schluss:last??null,sma:ok?+sma.toFixed(2):null,tage:N,abstand_pct:ok?+((last/sma-1)*100).toFixed(2):null,tag:r.length?tagUTC(r.at(-1)[0]):null};
 }
 
+// Gewicht je Coin (seit 13.12.2026): 95 % verteilt auf die handelbaren Coins der Liste, mindestens auf 4 Plätze
+// (5 Coins: 19 %, 4 Coins: 23,75 %, 3 oder weniger: höchstens 23,75 %, damit die Kaufgrenze von 25 % hält).
+export const AUTO_MIN_PLAETZE=4;
+export const gewichtJeCoin=n=>(1-AUTO.reserve)/Math.max(AUTO_MIN_PLAETZE,Math.min(AUTO.n,n||AUTO.n));
+
+// Welche USDC-Märkte zählen für die Automatik als liquide? Neu: > 50k $ am letzten Tag UND > 1 Mio. $ in 30 Tagen.
+// Ein Coin, der schon in der Liste oder im Kassenbuch ist, bleibt drin, solange die 30 Tage reichen
+// (kein Rauswurf, nur weil ein ruhiger Tag unter 50k $ fiel). maerkte: [{base, vol, vol30d}]
+export function liquideFuerAuto({maerkte,vorher=[],minVol=50000,minVol30=1000000}){
+  const v=new Set(vorher);
+  return maerkte.filter(m=>(m.vol30d??0)>=minVol30&&(m.vol>=minVol||v.has(m.base))).map(m=>m.base);
+}
+
 export const wertKassenbuch=(pos,cash,books,sig={})=>cash+Object.entries(pos).reduce((s,[c,q])=>s+q*(books[c]?.bid||sig[c]?.schluss||0),0);
 
 // Plan des Tages, gleiche Regeln wie bisher: zuerst verkaufen (nicht mehr gewünscht oder übergewichtet),
-// dann kaufen (neu oder untergewichtet), 19 % je Coin, Band 5 Punkte, Reserve 5 %, Mindestorder 5 USDC.
+// dann kaufen (neu oder untergewichtet), Gewicht je Coin laut gewichtJeCoin (19 % bei 5 Coins), Band 5 Punkte, Reserve 5 %, Mindestorder 5 USDC.
 // Live: Mengen zusätzlich durch das echte Konto begrenzt (bal). Erlöse der Verkäufe werden geschätzt (Geldkurs − Gebühr).
 export function planeOrders({pos,cash,top,sig,books,dec={},bal=null,ampel=true}){
-  const want=new Set(ampel===false?[]:top.filter(c=>sig[c]?.ueber)),w=(1-AUTO.reserve)/AUTO.n;
+  const want=new Set(ampel===false?[]:top.filter(c=>sig[c]?.ueber)),w=gewichtJeCoin(top.length),wp=+(w*100).toFixed(2)+' %';
   const S={pos:{...pos},cash},orders=[];let balU=bal?(bal.USDC||0):Infinity;
   const V=()=>wertKassenbuch(S.pos,S.cash,books,sig);
   for(const [c,q] of Object.entries(pos)){const bk=books[c];if(!bk)continue;
     const v=V(),cur=S.pos[c]*bk.bid;let amt,grund;
-    if(want.has(c)){amt=cur-v*w>v*AUTO.band?(cur-v*w)/bk.bid:0;grund='übergewichtet, auf 19 % zurück'}
+    if(want.has(c)){amt=cur-v*w>v*AUTO.band?(cur-v*w)/bk.bid:0;grund='übergewichtet, auf '+wp+' zurück'}
     else{amt=S.pos[c];grund=!top.includes(c)?'nicht mehr in den Top 5':!sig[c]?.ueber?'unter dem 50-Tage-Durchschnitt':'Marktampel rot (BTC unter dem 100-Tage-Durchschnitt)'}
     if(bal)amt=Math.min(amt,bal[c]||0);amt=floorDec(amt,dec[c]??6);
     if(amt>0&&amt*bk.bid>=AUTO.minOrder){const erl=amt*bk.bid*(1-AUTO.fee);
@@ -71,7 +84,7 @@ export function planeOrders({pos,cash,top,sig,books,dec={},bal=null,ampel=true})
     if(S.pos[c]&&v*w-cur<=v*AUTO.band)continue;
     let amt=Math.min(v*w-cur,S.cash-v*AUTO.reserve);if(bal)amt=Math.min(amt,balU-0.01);amt=floor2(amt);
     if(amt>=AUTO.minOrder){
-      orders.push({seite:'kauf',coin:c,markt:c+'-USDC',menge:+(amt*(1-AUTO.fee)/bk.ask).toFixed(8),kurs:bk.ask,betrag_usdc:amt,grund:S.pos[c]?'untergewichtet, auf 19 % auf':'neu über dem 50-Tage-Durchschnitt'});
+      orders.push({seite:'kauf',coin:c,markt:c+'-USDC',menge:+(amt*(1-AUTO.fee)/bk.ask).toFixed(8),kurs:bk.ask,betrag_usdc:amt,grund:S.pos[c]?'untergewichtet, auf '+wp+' auf':'neu über dem 50-Tage-Durchschnitt'});
       S.pos[c]=(S.pos[c]||0)+amt*(1-AUTO.fee)/bk.ask;S.cash-=amt;balU-=amt}}
   return orders;
 }

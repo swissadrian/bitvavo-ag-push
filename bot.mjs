@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung,pruefeAusfuehrung,findeFng,marktAmpel} from './auto-logik.mjs';
+import {AUTO,RISK,floorDec,floor2,tagUTC,rangliste,signal,planeOrders,pruefeOrder,abgleichen,planStatus,endeTagUTC,planText,wertKassenbuch,rueckgangWarnung,kalibrierung,pruefeAusfuehrung,findeFng,marktAmpel,gewichtJeCoin,liquideFuerAuto} from './auto-logik.mjs';
 const API='https://api.bitvavo.com/v2';
 const CG='https://api.coingecko.com/api/v3';
 const MIN_VOL=50000, MIN_VOL30=1000000;   // > 50k $ am letzten Tag UND > 1 Mio. $ in den letzten 30 Tagen (USDC-Märkte)
@@ -193,7 +193,7 @@ function analyze(m,d){
 }
 
 
-let TF=process.env.TF||'1h', markets=[], data={}, results={}, model=null, lastTrain=0, BOOK={};
+let TF=process.env.TF||'1h', markets=[], autoMaerkte=[], data={}, results={}, model=null, lastTrain=0, BOOK={};
 const setStat=t=>console.log(t), tick=async()=>{};
 
 const TOPIC=(process.env.NTFY_TOPIC||'').trim();
@@ -711,7 +711,7 @@ async function paperStep(){
 const fmtEur=v=>(v>=0?'+':'')+v.toFixed(2)+' $';
 
 /* ---------- Automatik: Top 5 mit Trendfilter 50 Tage gegen USDC ---------- */
-// Startkapital 1000 € → USDC. 5 % bleiben als Reserve in USDC, je 19 % für die 5 grössten Coins (Marktkapitalisierung laut
+// Startkapital 1000 € → USDC. 5 % bleiben als Reserve in USDC, je 19 % (bei nur 4 handelbaren Coins je 23,75 %) für die 5 grössten Coins (Marktkapitalisierung laut
 // CoinGecko) mit liquidem USDC-Markt auf Bitvavo, solange der letzte Tagesschluss über dem 50-Tage-Durchschnitt liegt.
 // Einmal pro Tag nach Tagesschluss (UTC): verkaufen, was das Kriterium nicht mehr erfüllt, kaufen, was neu dazukommt,
 // Gewichte nachziehen, wenn ein Coin mehr als 5 Prozentpunkte vom Ziel abweicht. Nur Marktorders, Gebühr 0,05 %.
@@ -828,7 +828,7 @@ async function autoStep(tick24){
   const wartet=B.plan&&B.plan.status==='wartet';
   // Rangliste: Marktkapitalisierung (CoinGecko), nur Coins mit liquidem USDC-Markt auf Bitvavo.
   // CoinGecko nur abfragen, wenn ein Handelsentscheid ansteht, sonst höchstens stündlich.
-  const liquid=markets.filter(m=>eligible(m)).map(m=>m.base);
+  const liquid=liquideFuerAuto({maerkte:autoMaerkte,vorher:[...(B.top5?.liste||[]),...Object.keys(B.pos)],minVol:MIN_VOL,minVol30:MIN_VOL30});
   const vol30=Object.fromEntries(markets.map(m=>[m.base,m.vol30d||0]));
   const entscheid=canTrade&&B.tag!==dayKey&&!wartet;
   let rang;
@@ -931,7 +931,7 @@ async function autoStep(tick24){
     marktampel:{gruen:ampel.gruen,schluss:ampel.schluss,sma:ampel.sma,tage:ampel.tage,abstand_pct:ampel.abstand_pct,quelle:ampel.quelle},
     top5:top,rangliste:rang.quelle,rangliste_ausfall:!!rang.ausfall,rangliste_alter_std:rang.alter_std??0,ausfuehrungen:(B.ausfuehrungen||[]).slice(-10).reverse(),bestaetigen:!!B.bestaetigen,plan_status:B.plan?.status||null,tests_ok:testsOk,
     positionen:Object.entries(B.pos).map(([c,q])=>({coin:c,menge:+q.toFixed(8),kurs:books[c]?.bid??null,wert_usdc:+(q*(books[c]?.bid||0)).toFixed(2),anteil_pct:+(q*(books[c]?.bid||0)/V*100).toFixed(1)})),
-    signale:sig,abgleich,regeln:{reserve_pct:AUTO.reserve*100,je_coin_pct:+((1-AUTO.reserve)/AUTO.n*100).toFixed(1),sma_tage:AUTO.sma,btc_sma_tage:AUTO.btcSma,band_pp:AUTO.band*100,gebuehr_pct:AUTO.fee*100},
+    signale:sig,abgleich,regeln:{reserve_pct:AUTO.reserve*100,je_coin_pct:+(gewichtJeCoin(top.length)*100).toFixed(2),sma_tage:AUTO.sma,btc_sma_tage:AUTO.btcSma,band_pp:AUTO.band*100,gebuehr_pct:AUTO.fee*100},
     letzte_orders:B.log.slice(-20).reverse(),kurve:B.kurve.slice(-500)};
   schreibeAnalyse('auto',out,!!B.live);
   if(B.statusPush){delete B.statusPush;msgs.push([`Automatik: ${B.modus}`,`Wert ${V.toFixed(2)} USDC (${(V*usdcEur).toFixed(2)} €, ${out.ergebnis_pct>=0?'+':''}${out.ergebnis_pct}%). Top 5: ${top.map(c=>`${c}${sig[c]?.ueber?' ↑':' ↓'}`).join(', ')}. USDC ${B.cash.toFixed(2)}.`])}
@@ -944,11 +944,13 @@ async function main(){
   await readCommands().catch(e=>console.warn('Befehle',e.message));
   const t=await j(API+'/ticker/24h');
   const tick24=Object.fromEntries(t.map(x=>[x.market,x]));
-  markets=t.filter(x=>x.market&&(x.market.endsWith(QS)||st.pos[x.market])&&!STABLE.has(x.market.split('-')[0])&&+x.last>0&&(+x.volumeQuote>=MIN_VOL||st.pos[x.market]))
+  const autoVorher=new Set([...(st.auto?.top5?.liste||[]),...Object.keys(st.auto?.pos||{})].map(c=>c+QS));
+  markets=t.filter(x=>x.market&&(x.market.endsWith(QS)||st.pos[x.market])&&!STABLE.has(x.market.split('-')[0])&&+x.last>0&&(+x.volumeQuote>=MIN_VOL||st.pos[x.market]||autoVorher.has(x.market)))
     .map(x=>({market:x.market,base:x.market.split('-')[0],last:+x.last,vol:+x.volumeQuote,chg:x.open>0?(x.last-x.open)/x.open*100:0}));
   console.log(`${markets.length} USDC-Märkte über 50k $ in 24h, Zeiteinheit ${TF}, ${Object.keys(st.pos).length} eigene Positionen`);
   await pool(markets,5,async m=>{const rows=(await j(`${API}/${m.market}/candles?interval=${TF}&limit=${HIST}`)).slice().reverse();if(rows.length>=220)data[m.market]=prep(rows,m.market)});
   markets.forEach(m=>{const d=data[m.market];if(d){m.vol3d=vol3d(d);m.vol30d=volSum(d,720)??vol3d(d)*10}});
+  autoMaerkte=markets.filter(m=>data[m.market]&&!isEur(m.market));         // für die Automatik (mit Halte-Regel), vor dem Radar-Filter
   markets=markets.filter(m=>data[m.market]&&(eligible(m)||st.pos[m.market]));
   for(const k of Object.keys(data))if(!markets.find(m=>m.market===k))delete data[k];
   console.log(`${markets.filter(eligible).length} Märkte erfüllen den Filter (>50k $/24h, >1 Mio. $/30 Tage).`);

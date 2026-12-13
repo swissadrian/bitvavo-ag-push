@@ -257,3 +257,25 @@ test('Marktampel rot: keine Käufe, Bestände werden verkauft – mit Grund', ()
   for(const o of vk)if(L2.sig[o.coin]?.ueber&&L2.top.includes(o.coin))assert.match(o.grund,/Marktampel rot/);
   assert.deepEqual(planeOrders({...lage(),ampel:null}),planeOrders(lage()),'unbekannt wird im Plan wie grün behandelt (Bot handelt dann gar nicht)');
 });
+
+import {gewichtJeCoin,liquideFuerAuto} from '../auto-logik.mjs';
+test('Gewicht je Coin: 5 → 19 %, 4 → 23,75 %, 3 oder weniger → höchstens 23,75 %', ()=>{
+  assert.equal(+(gewichtJeCoin(5)*100).toFixed(2),19);
+  assert.equal(+(gewichtJeCoin(4)*100).toFixed(2),23.75);
+  assert.equal(+(gewichtJeCoin(3)*100).toFixed(2),23.75);
+  assert.equal(+(gewichtJeCoin(0)*100).toFixed(2),19,'leere Liste: Standard');
+  assert.ok(gewichtJeCoin(1)<RISK.maxAnteilKauf,'bleibt unter der Kaufgrenze');
+});
+test('Nur 4 handelbare Coins: Käufe zu je 23,75 %, Reserve 5 % bleibt', ()=>{
+  const L=lage({trend:{BTC:1,ETH:1,XRP:1,SOL:1}});assert.equal(L.top.length,4);
+  const o=planeOrders(L);assert.equal(o.length,4);assert.ok(o.every(x=>x.seite==='kauf'));
+  const summe=o.reduce((s,x)=>s+x.betrag_usdc,0);
+  assert.ok(o[0].betrag_usdc>230&&o[0].betrag_usdc<=237.5,`erster Kauf ${o[0].betrag_usdc}`);
+  assert.ok(1000-summe>=49.9,`Reserve ${1000-summe}`);
+});
+test('Liquidität: ruhiger Tag wirft einen Coin der Liste nicht hinaus, neue Coins brauchen beide Schwellen', ()=>{
+  const M=[{base:'BTC',vol:900000,vol30d:7e7},{base:'XRP',vol:30000,vol30d:1.1e7},{base:'ADA',vol:6000,vol30d:1.2e6},{base:'DOGE',vol:60000,vol30d:5e5}];
+  assert.deepEqual(liquideFuerAuto({maerkte:M}),['BTC'],'ohne Vorgeschichte: nur BTC');
+  assert.deepEqual(liquideFuerAuto({maerkte:M,vorher:['BTC','XRP']}),['BTC','XRP'],'XRP bleibt trotz 30k am Tag');
+  assert.deepEqual(liquideFuerAuto({maerkte:M,vorher:['DOGE']}),['BTC'],'30 Tage zu wenig: auch bisherige fallen raus');
+});
