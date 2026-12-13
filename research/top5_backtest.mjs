@@ -118,6 +118,47 @@ if(process.env.FNG_TEST){
     werte.sort((a,b)=>a-b);const echt=out.varianten.ab_2019[n].pro_jahr_eur;
     out.zufall[n]={echt,median_zufall:werte[75],p10:werte[15],p90:werte[135],anteil_zufall_besser_pct:+(werte.filter(x=>x>=echt).length/werte.length*100).toFixed(1)}}
   console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
+if(process.env.CMC_TEST){
+  // Faktoren aus der CMC-Übersicht, soweit mit freier Historie nachbildbar:
+  //  MACD und RSI je Coin, Marktfilter (BTC bzw. Top-5-Korb als Ersatz für CMC20 / Gesamt-Marktkapitalisierung),
+  //  Marktkap.-Momentum, Dominanz / Altcoin-Saison (Stärke gegen BTC), Konzentration auf die stärksten.
+  const ema=(x,n)=>{const a=new Array(x.length).fill(NaN),k=2/(n+1);let e=NaN,c=0;for(let i=0;i<x.length;i++){if(!(x[i]>0)){e=NaN;c=0;continue}e=c?x[i]*k+e*(1-k):x[i];c++;if(c>=n)a[i]=e}return a};
+  for(const c of coins){const cl=A[c].c,e12=ema(cl,12),e26=ema(cl,26),m=cl.map((_,i)=>e12[i]-e26[i]),sig=ema(m.map(v=>v===v?v+1e9:NaN),9).map(v=>v-1e9);A[c].macd=m;A[c].macdSig=sig}
+  // Top-5-Korb gleichgewichtet (Tagesrendite der jeweiligen Top 5) als Markt-Ersatz
+  const korb=[1];for(let i=1;i<days.length;i++){const t=topAt(days[i-1]).slice(0,5);const r=t.map(c=>A[c]&&A[c].c[i]>0&&A[c].c[i-1]>0?A[c].c[i]/A[c].c[i-1]-1:null).filter(x=>x!==null);korb.push(korb[i-1]*(1+(r.length?r.reduce((a,b)=>a+b,0)/r.length:0)))}
+  const smaX=(x,N)=>x.map((_,i)=>{if(i<N-1)return NaN;let s=0;for(let k=i-N+1;k<=i;k++){if(!(x[k]>0))return NaN;s+=x[k]}return s/N});
+  const kS={20:smaX(korb,20),50:smaX(korb,50),100:smaX(korb,100),200:smaX(korb,200)};const B=A.BTC;const bS={100:smaX(B.c,100),200:smaX(B.c,200)};
+  const ret=(x,j,n)=>x[j]>0&&x[j-n]>0?x[j]/x[j-n]-1:NaN;
+  const rel=c=>{if(A[c].rel)return A[c].rel;const r=A[c].c.map((v,i)=>v>0&&B.c[i]>0?v/B.c[i]:NaN);A[c].rel={r,s:smaX(r,50)};return A[c].rel};
+  const relUeber=(c,j)=>c==='BTC'||rel(c).r[j]>rel(c).s[j];
+  const saison=j=>{const t=topAt(days[j]).slice(0,10).filter(c=>c!=='BTC'&&A[c]);const b=ret(B.c,j,90);const ok=t.filter(c=>ret(A[c].c,j,90)>b).length;return t.length?ok/t.length:NaN};
+  const V={
+    macd_ueber_0:(c,j)=>A[c].macd[j]>0?1:0,
+    macd_ueber_signal:(c,j)=>A[c].macd[j]>A[c].macdSig[j]?1:0,
+    trend_und_macd_ueber_0:(c,j,u)=>u&&A[c].macd[j]>0?1:0,
+    trend_oder_macd_kreuz:(c,j,u)=>u||A[c].macd[j]>A[c].macdSig[j]&&A[c].macd[j]>0?1:0,
+    rsi_ueber_50:(c,j)=>A[c].rsi[j]>50?1:0,
+    trend_und_rsi_ueber_50:(c,j,u)=>u&&A[c].rsi[j]>50?1:0,
+    trend_und_btc_trend:(c,j,u)=>u&&B.c[j]>B.sma[50][j]?1:0,
+    trend_und_btc_200:(c,j,u)=>u&&B.c[j]>bS[200][j]?1:0,
+    trend_und_korb_50:(c,j,u)=>u&&korb[j]>kS[50][j]?1:0,
+    trend_und_korb_100:(c,j,u)=>u&&korb[j]>kS[100][j]?1:0,
+    nur_korb_50:(c,j)=>korb[j]>kS[50][j]?1:0,
+    nur_korb_20:(c,j)=>korb[j]>kS[20][j]?1:0,
+    trend_und_marktkap_30t_pos:(c,j,u)=>u&&korb[j]/korb[j-30]>1?1:0,
+    trend_oder_korb_50:(c,j,u)=>u||korb[j]>kS[50][j]?1:0,
+    trend_und_stark_gegen_btc:(c,j,u)=>u&&relUeber(c,j)?1:0,
+    trend_altsaison_sonst_nur_btc:(c,j,u)=>u&&(c==='BTC'||saison(j)>=0.5)?1:0,
+    trend_nur_top3_90t:(c,j,u)=>{if(!u)return 0;const t=topAt(days[j]).slice(0,5).filter(x=>A[x]&&A[x].c[j]>A[x].sma[50][j]).sort((a,b)=>(ret(A[b].c,j,90)||-9)-(ret(A[a].c,j,90)||-9));return t.indexOf(c)<3?1:0},
+    trend_halb_unter_btc200:(c,j,u)=>u?(B.c[j]>bS[200][j]?1:0.5):0,
+  };
+  const k=x=>({pro_jahr_eur:x.eur.pro_jahr_pct,rueckgang:x.eur.max_rueckgang_pct,l12:x.eur.letzte_12_monate_pct,trades:x.trades,jahre_eur:x.eur.jahre});
+  const out={varianten:{}};
+  for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2020',Date.UTC(2020,0,1)],['ab_2022',Date.UTC(2022,0,1)],['ab_2024',Date.UTC(2024,0,1)]]){out.varianten[lab]={basis:k(sim({name:'b',start,risk:true})),top5_halten:k(sim({name:'h',start,risk:true,filter:false}))};
+    for(const [n,f] of Object.entries(V))out.varianten[lab][n]=k(sim({name:n,start,risk:true,regel:f}))}
+  // Empfindlichkeit der Basis: andere Durchschnitte (zum Vergleich der Streuung)
+  out.basis_N={};for(const N of [40,50,60])out.basis_N[N]=k(sim({name:'n',N,start:Date.UTC(2019,0,1),risk:true}));
+  console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
 if(process.env.CONTRA_TEST){
   // Antizyklisch: kaufen bei Angst (+ RSI überverkauft), verkaufen bei Gier (+ RSI überkauft). Nur Long, kein Hebel.
   // Regeln mit Zustand je Coin (gehalten bis zum Verkaufssignal); für jeden Lauf neu erzeugt.
