@@ -118,6 +118,21 @@ if(process.env.FNG_TEST){
     werte.sort((a,b)=>a-b);const echt=out.varianten.ab_2019[n].pro_jahr_eur;
     out.zufall[n]={echt,median_zufall:werte[75],p10:werte[15],p90:werte[135],anteil_zufall_besser_pct:+(werte.filter(x=>x>=echt).length/werte.length*100).toFixed(1)}}
   console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
+if(process.env.UNIVERSUM_TEST){
+  // Kostet die Beschränkung auf Coins mit liquidem Bitvavo-USDC-Markt Rendite? Alle Varianten mit Marktampel (BTC über 100 Tagen).
+  const b100=(()=>{const c=A.BTC.c,a=new Array(c.length).fill(NaN);for(let i=99;i<c.length;i++){let s=0;for(let k=i-99;k<=i;k++)s+=c[k];a[i]=s/100}return a})();
+  const amp=(c,j,u)=>u&&A.BTC.c[j]>b100[j]?1:0;
+  const k=x=>({pro_jahr_eur:x.eur.pro_jahr_pct,rueckgang:x.eur.max_rueckgang_pct,l12:x.eur.letzte_12_monate_pct,trades:x.trades,jahre_eur:x.eur.jahre});
+  const V={alle_top5:{},nur_4_usdc_5ter_platz_usdc:{universe:new Set(['BTC','ETH','XRP','SOL'])},nur_4_usdc_je_23_75:{universe:new Set(['BTC','ETH','XRP','SOL']),w:0.95/4},
+    top5_aus_5_usdc_mit_ada:{universe:new Set(['BTC','ETH','XRP','SOL','ADA'])},nur_btc_eth_je_47_5:{universe:new Set(['BTC','ETH']),w:0.475},
+    alle_top5_ohne_ampel:{ohne:true}};
+  const out={};
+  for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2022',Date.UTC(2022,0,1)],['ab_2024',Date.UTC(2024,0,1)]]){out[lab]={};
+    for(const [n,o] of Object.entries(V))out[lab][n]=k(sim({name:n,start,risk:true,regel:o.ohne?null:amp,universe:o.universe||null,w:o.w??null}))}
+  // Welche Coins waren in den Top 5 (Monatslisten), die heute keinen liquiden USDC-Markt haben?
+  const seit=Date.UTC(2019,0,1),zaehl={};for(const r of ranks)if(r.t>=seit)for(const c of r.list.slice(0,5))zaehl[c]=(zaehl[c]||0)+1;
+  out.top5_monate=zaehl;
+  console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
 if(process.env.CMC_TEST){
   // Faktoren aus der CMC-Übersicht, soweit mit freier Historie nachbildbar:
   //  MACD und RSI je Coin, Marktfilter (BTC bzw. Top-5-Korb als Ersatz für CMC20 / Gesamt-Marktkapitalisierung),
