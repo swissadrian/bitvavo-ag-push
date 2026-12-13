@@ -3,6 +3,9 @@ name: Rückwärtstest
 on:
   workflow_dispatch:
     inputs:
+      fng_test:
+        description: 'Fear-&-Greed-Test (1 = ja)'
+        default: ''
       risk_vergleich:
         description: 'Nur Vergleich mit/ohne Risikoprüfung (1 = ja)'
         default: ''
@@ -24,6 +27,7 @@ jobs:
         working-directory: research
         env:
           RISK_VERGLEICH: ${{ inputs.risk_vergleich }}
+          FNG_TEST: ${{ inputs.fng_test }}
         run: node "${{ inputs.skript }}"
       - uses: actions/upload-artifact@v4
         with:
