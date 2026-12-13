@@ -58,6 +58,7 @@ const BITVAVO_USDC=new Set(['BTC','ETH','XRP','SOL','ADA']);   // heute gegen US
 // risk=true: Risikoprüfung wie im Bot (auto-logik.mjs, RISK) – soweit mit Tageskerzen nachbildbar (kein Spread, kein Kontoabgleich)
 // regel(c,j): Zielanteil 0..1 je Coin (Standard: 1 über dem Durchschnitt, sonst 0)
 function sim({name,N=50,freq='taeglich',wd=1,cost=0.001,reserve=0.05,band=0.05,filter=true,universe=null,start,w=null,risk=false,regel=null}){
+  const cst=c=>typeof cost==='function'?cost(c):cost;
   const rz={blockiert_tageslimit:0,blockiert_25pct:0,blockiert_kursabweichung:0,kauf_durch_reserve_begrenzt:0,warnung_verkauf_kursabweichung:0,max_orders_an_einem_tag:0,beispiele:[]};
   const i0=days.findIndex(t=>t>=start);w=w??(1-reserve)/5;
   let cash=1000*usd[i0]*(1-0.001),fees=1000*usd[i0]*0.001,trades=0,hold={},lueckeTage=0;const eq=[];
@@ -70,14 +71,14 @@ function sim({name,N=50,freq='taeglich',wd=1,cost=0.001,reserve=0.05,band=0.05,f
       const px=c=>A[c].o[i]>0?A[c].o[i]:A[c].c[i-1];
       let val=cash;for(const [c,q] of Object.entries(hold))val+=q*px(c);
       let nTag=0;const abw=c=>A[c].c[j]>0?Math.abs(px(c)/A[c].c[j]-1):0;
-      for(const c of Object.keys(hold))if(!want.has(c)){if(risk&&abw(c)>0.10)rz.warnung_verkauf_kursabweichung++;const v=hold[c]*px(c),f=v*cost;cash+=v-f;fees+=f;trades++;nTag++;delete hold[c]}
+      for(const c of Object.keys(hold))if(!want.has(c)){if(risk&&abw(c)>0.10)rz.warnung_verkauf_kursabweichung++;const v=hold[c]*px(c),f=v*cst(c);cash+=v-f;fees+=f;trades++;nTag++;delete hold[c]}
       for(const c of want){const cur=(hold[c]||0)*px(c),tgt=val*w*fak[c],diff=tgt-cur;if(!(px(c)>0))continue;
         if(!hold[c]||Math.abs(diff)/val>band){if(diff>0){let amt=Math.min(diff,cash);
           if(risk){const cap=cash-val*reserve;if(amt>cap){amt=cap;rz.kauf_durch_reserve_begrenzt++}if(amt<5)continue;
             const grund=nTag>=12?'tageslimit':amt>val*0.25?'25pct':abw(c)>0.10?'kursabweichung':null;
             if(grund){rz['blockiert_'+grund]++;if(rz.beispiele.length<15)rz.beispiele.push([new Date(days[i]).toISOString().slice(0,10),c,grund,+(abw(c)*100).toFixed(1)]);continue}}
-          if(amt<5)continue;nTag++;const f=amt*cost;hold[c]=(hold[c]||0)+(amt-f)/px(c);cash-=amt;fees+=f;trades++}
-          else{if(risk&&abw(c)>0.10)rz.warnung_verkauf_kursabweichung++;const q=-diff/px(c),f=-diff*cost;hold[c]-=q;cash+=-diff-f;fees+=f;trades++;nTag++}}}
+          if(amt<5)continue;nTag++;const f=amt*cst(c);hold[c]=(hold[c]||0)+(amt-f)/px(c);cash-=amt;fees+=f;trades++}
+          else{if(risk&&abw(c)>0.10)rz.warnung_verkauf_kursabweichung++;const q=-diff/px(c),f=-diff*cst(c);hold[c]-=q;cash+=-diff-f;fees+=f;trades++;nTag++}}}
       rz.max_orders_an_einem_tag=Math.max(rz.max_orders_an_einem_tag,nTag)}
     let v=cash;for(const [c,q] of Object.entries(hold)){const p=A[c].c[i]>0?A[c].c[i]:(A[c].o[i]>0?A[c].o[i]:NaN);v+=q*(p===p?p:0)}
     eq.push(v)}
@@ -117,6 +118,24 @@ if(process.env.FNG_TEST){
     for(let q=0;q<fg.length;q++)fg[q]=orig[q];
     werte.sort((a,b)=>a-b);const echt=out.varianten.ab_2019[n].pro_jahr_eur;
     out.zufall[n]={echt,median_zufall:werte[75],p10:werte[15],p90:werte[135],anteil_zufall_besser_pct:+(werte.filter(x=>x>=echt).length/werte.length*100).toFixed(1)}}
+  console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
+if(process.env.EUR_TEST){
+  // Fehlt ein USDC-Markt, über EUR handeln: Kosten je Weg 0,25 % Gebühr + 0,05 % Spread + 0,10 % Umtausch USDC↔EUR = 0,40 %.
+  // Universum: Coins, die heute auf Bitvavo gegen USDC oder EUR handelbar sind. Alle mit Marktampel (BTC über 100 Tagen).
+  const b100=(()=>{const c=A.BTC.c,a=new Array(c.length).fill(NaN);for(let i=99;i<c.length;i++){let s=0;for(let k=i-99;k<=i;k++)s+=c[k];a[i]=s/100}return a})();
+  const amp=(c,j,u)=>u&&A.BTC.c[j]>b100[j]?1:0;
+  const USDC=new Set(['BTC','ETH','XRP','SOL']);const NICHT_BITVAVO=new Set(['BSV','LUNA','EOS','LEO','XMR','ZEC','WBT','FIGR_HELOC','CRO','OKB','HT','FTT','MIOTA','XEM','NEO','TRX_ALT']);
+  const bitvavo=new Set(coins.filter(c=>!NICHT_BITVAVO.has(c)));
+  const k=x=>({pro_jahr_eur:x.eur.pro_jahr_pct,rueckgang:x.eur.max_rueckgang_pct,trades:x.trades,gebuehren_usd:x.gebuehren_usd,jahre_eur:x.eur.jahre});
+  const V={
+    nur_usdc_je_23_75:{universe:USDC,w:0.95/4},
+    usdc_plus_eur_ausweich_040:{universe:bitvavo,cost:c=>USDC.has(c)?0.001:0.004},
+    usdc_plus_eur_ausweich_060:{universe:bitvavo,cost:c=>USDC.has(c)?0.001:0.006},
+    alle_top5_ideal_001:{},
+  };
+  const out={bitvavo_universum:[...bitvavo]};
+  for(const [lab,start] of [['ab_2019',Date.UTC(2019,0,1)],['ab_2020',Date.UTC(2020,0,1)],['ab_2022',Date.UTC(2022,0,1)],['ab_2024',Date.UTC(2024,0,1)]]){out[lab]={};
+    for(const [n,o] of Object.entries(V))out[lab][n]=k(sim({name:n,start,risk:true,regel:amp,universe:o.universe||null,w:o.w??null,cost:o.cost??0.001}))}
   console.log('JSON-START');console.log(JSON.stringify(out));console.log('JSON-ENDE');process.exit(0)}
 if(process.env.UNIVERSUM_TEST){
   // Kostet die Beschränkung auf Coins mit liquidem Bitvavo-USDC-Markt Rendite? Alle Varianten mit Marktampel (BTC über 100 Tagen).
