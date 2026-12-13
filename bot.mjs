@@ -266,6 +266,7 @@ async function readCommands(){
         if(part){p.qty-=qq;p.cost=cost-cs;confirmations.push({kind:'part',mk,q:qq,rest:p.qty,sell,eur,net})}
         else{delete st.pos[mk];delete st.notified['s:'+mk];confirmations.push({kind:'del',mk,sell,buy:p.buy,eur,net})}}
       else confirmations.push({kind:'unknown',mk});
+    }else if(/^auto\s+demo\s+(konto|kontowert)\b/i.test(t)){autoCmds.push('demo-konto');
     }else if(x=t.match(/^auto\s+(status|start|stopp?|verkaufen|papier|demo|test|ja|best(?:ä|ae)tigen\s+(?:ein|aus))\b/i))autoCmds.push(x[1].toLowerCase()==='demo'?'papier':/^best/i.test(x[1])?'bestaetigen-'+(/ein$/i.test(x[1])?'ein':'aus'):x[1].toLowerCase());
     else if(/^(liste|status|positionen)$/i.test(t))confirmations.push({kind:'list'});
     else confirmations.push({kind:'help',t});
@@ -746,7 +747,7 @@ async function priv(method,pathQ,body){
   if(!r.ok)throw new Error(`${method} ${pathQ.split('?')[0]} → ${r.status} ${o.errorCode??''} ${o.error??t.slice(0,120)}`);return o}
 function ordersHeute(A){return A.ordersHeute&&A.ordersHeute.tag===tagUTC(Date.now())?A.ordersHeute.n:0}
 function zaehleOrder(A){const t=tagUTC(Date.now());A.ordersHeute={tag:t,n:(A.ordersHeute?.tag===t?A.ordersHeute.n:0)+1}}
-function autoNew(modus,cash){return{modus,start:Date.now(),start_usdc:cash,cash,pos:{},tag:null,trades:0,fees:0,kurve:[],log:[]}}
+function autoNew(modus,cash,start_eur=null){return{modus,start:Date.now(),start_usdc:cash,start_eur,cash,pos:{},tag:null,trades:0,fees:0,kurve:[],log:[]}}
 async function autoBalance(){const b=await priv('GET','/balance');return Object.fromEntries(b.map(x=>[x.symbol,+x.available]))}
 // Live-Order ausführen und Kassenbuch nachführen; gibt die Zeile fürs Protokoll zurück
 async function autoOrder(A,c,side,{amount,amountQuote},px,erw=null){
@@ -796,6 +797,16 @@ async function autoStep(tick24){
         A.modus='pausiert';msgs.push([rest.length?'Automatik: nicht alles verkauft':'Automatik: alles verkauft',(sold.length?'Verkauft: '+sold.join(', '):'Nichts verkauft')+(rest.length?'. Nicht verkauft: '+rest.join(', '):'')+`. Bestand ${A.cash.toFixed(2)} USDC, pausiert.`])}
       else if(cmd==='papier'){if(A.live&&Object.keys(A.pos).length){msgs.push(['Automatik: erst verkaufen','Es gibt noch echte Positionen. Zuerst «auto verkaufen».']);continue}
         const warLive=!!A.live;st.auto=autoNew('papier',AUTO.start_eur/usdcEur*(1-AUTO.umtausch));msgs.push(['Automatik im Demo-Modus',(warLive?`Live beendet. Die ${A.cash.toFixed(2)} USDC bleiben auf deinem Bitvavo-Konto. `:'')+'Ab jetzt wird nur simuliert (Start mit 1000 €). Die API wird nicht mehr benutzt.'])}
+      else if(cmd==='demo-konto'){                                   // Demo mit dem aktuellen Gesamtwert des Bitvavo-Kontos (nur lesen)
+        if(A.live){msgs.push(['Automatik: läuft live','Das Demo-Konto kann nur ausserhalb des Live-Betriebs neu gesetzt werden.']);continue}
+        if(!hasKey){msgs.push(['Automatik: kein API-Schlüssel','Ohne Schlüssel kann der Kontowert nicht gelesen werden.']);continue}
+        const bal=await priv('GET','/balance');
+        const eurOf=(sym,q)=>sym==='EUR'?q:sym==='USDC'?q*usdcEur:(+tick24[sym+'-EUR']?.last||0)*q||(+tick24[sym+'-USDC']?.last||0)*q*usdcEur;
+        const eur=bal.reduce((s,x)=>s+eurOf(x.symbol,+x.available+ +(x.inOrder||0)),0);
+        if(!(eur>=AUTO.minOrder*10)){msgs.push(['Automatik: Kontowert zu klein',`Gesamtwert ${eur.toFixed(2)} €, das Demo-Konto bleibt unverändert.`]);continue}
+        const usdc=eur/usdcEur*(1-AUTO.umtausch);
+        st.auto=autoNew('papier',usdc,+eur.toFixed(2));st.auto.privat=true;
+        msgs.push(['Automatik: Demo mit Kontowert',`Das Demo-Konto startet neu mit dem aktuellen Gesamtwert deines Bitvavo-Kontos: ${eur.toFixed(2)} € = ${usdc.toFixed(2)} USDC (nach ${(AUTO.umtausch*100).toFixed(2)} % Umtausch). Es wird nur simuliert. Weil der Betrag echt ist, liegen die Demo-Daten ab jetzt verschlüsselt im Logbuch.`])}
       else if(cmd==='status')A.statusPush=true;
       else if(cmd==='bestaetigen-ein'){A.bestaetigen=true;msgs.push(['Automatik: Bestätigung ein','Ab jetzt schickt der Bot den Plan des Tages und führt ihn erst nach «auto ja» aus (gültig bis 23:59 UTC).'])}
       else if(cmd==='bestaetigen-aus'){A.bestaetigen=false;msgs.push(['Automatik: Bestätigung aus','Der Plan wird wieder direkt ausgeführt (nach der Risikoprüfung).'])}
@@ -859,7 +870,8 @@ async function autoStep(tick24){
     if(!abg.ok&&B.abgleichWarnTag!==tagUTC(jetzt)){B.abgleichWarnTag=tagUTC(jetzt);msgs.push(['Automatik: Bestand weicht ab','Auf dem Konto ist weniger vorhanden als im Kassenbuch (manuell verkauft?). Bis das wieder stimmt, kauft die Automatik nichts. Verkäufe gehen weiter.'])}}
     catch(e){console.warn('Abgleich',e.message)}}
   const kontext=()=>({top,pos:B.pos,cash:B.cash,wert:value(),books,sig,bal:B.modus==='live'?bal:null,ordersHeute:ordersHeute(B),abgleichOk:abg?abg.ok:true});
-  const schreibePlan=p=>schreibeAnalyse('auto-plan',p,!!B.live);
+  const geheim=!!(B.live||B.privat);
+  const schreibePlan=p=>schreibeAnalyse('auto-plan',p,geheim);
   // Plan ausführen: jede Order vor der Ausführung nochmals prüfen (aktuelle Kurse, Bestand, Tageslimit)
   async function fuehreAus(plan){
     const blockiert=[],warnungen=[];
@@ -912,14 +924,14 @@ async function autoStep(tick24){
   if(rows.length){B.trades+=rows.length;
     for(const r of rows)B.log.push({t:new Date().toISOString(),...r});B.log=B.log.slice(-300);
     {const kopf=['zeit_utc','modus','seite','coin','menge','preis_usdc','betrag_usdc','status'],z=rows.map(r=>[iso(Date.now()),B.modus,r.side==='buy'?'kauf':'verkauf',r.c,+r.menge.toFixed(8),+r.preis.toFixed(6),+r.usdc.toFixed(2),r.status||'']);
-     if(B.live)appendEnc(`handel/auto-${iso(Date.now()).slice(0,7)}.enc`,z.map(x=>Object.fromEntries(kopf.map((k,n)=>[k,x[n]]))));else appendCsv(`handel/auto-${iso(Date.now()).slice(0,7)}.csv`,kopf,z)}
+     if(B.live||B.privat)appendEnc(`handel/auto-${iso(Date.now()).slice(0,7)}.enc`,z.map(x=>Object.fromEntries(kopf.map((k,n)=>[k,x[n]]))));else appendCsv(`handel/auto-${iso(Date.now()).slice(0,7)}.csv`,kopf,z)}
     msgs.push([`Automatik (${B.live?'live':'Demo'}): ${rows.length} Order${rows.length>1?'s':''}`,rows.map(r=>`${r.side==='buy'?'Kauf':'Verkauf'} ${r.c} ${r.usdc.toFixed(2)} USDC`).join(' · ')+` · Wert ${value().toFixed(2)} USDC`])}
   // Abgleich nach dem Handel für die Anzeige
   let abgleich=abg?abg.zeilen:null;
   if(rows.length&&B.modus==='live'){try{abgleich=abgleichen(B.pos,B.cash,await autoBalance()).zeilen}catch(e){}}
   if(ampel.gruen!==null&&B.ampel!==undefined&&B.ampel!==ampel.gruen)msgs.push([`Automatik: Marktampel ${ampel.gruen?'grün':'rot'}`,ampel.gruen?`BTC schliesst über seinem ${ampel.tage}-Tage-Durchschnitt (${ampel.abstand_pct>0?'+':''}${ampel.abstand_pct} %). Coins über ihrem 50-Tage-Durchschnitt werden wieder gekauft.`:`BTC schliesst unter seinem ${ampel.tage}-Tage-Durchschnitt (${ampel.abstand_pct} %). Die Automatik hält keine Coins, alles bleibt in USDC.`]);
   if(ampel.gruen!==null)B.ampel=ampel.gruen;
-  const V=value(),startEur=AUTO.start_eur;
+  const V=value(),startEur=B.start_eur??AUTO.start_eur;
   // Warnung bei grösserem Rückgang vom Höchststand (kein Stopp)
   const rw=rueckgangWarnung({hoch:B.hoch,wert:V,stufe:B.rueckgangStufe||0});B.hoch=rw.hoch;B.rueckgangStufe=rw.stufe;
   if(rw.warnen)msgs.push([`Automatik: −${rw.stufe} % vom Höchststand`,`Wert ${V.toFixed(2)} USDC, Höchststand ${rw.hoch.toFixed(2)} USDC (${(rw.rueckgang*100).toFixed(1)} %). Das ist nur eine Warnung: Die Automatik handelt weiter nach ihren Regeln. Aussteigen kannst du mit «Alles verkaufen» in der App.`]);
@@ -933,10 +945,10 @@ async function autoStep(tick24){
     positionen:Object.entries(B.pos).map(([c,q])=>({coin:c,menge:+q.toFixed(8),kurs:books[c]?.bid??null,wert_usdc:+(q*(books[c]?.bid||0)).toFixed(2),anteil_pct:+(q*(books[c]?.bid||0)/V*100).toFixed(1)})),
     signale:sig,abgleich,regeln:{reserve_pct:AUTO.reserve*100,je_coin_pct:+(gewichtJeCoin(top.length)*100).toFixed(2),sma_tage:AUTO.sma,btc_sma_tage:AUTO.btcSma,band_pp:AUTO.band*100,gebuehr_pct:AUTO.fee*100},
     letzte_orders:B.log.slice(-20).reverse(),kurve:B.kurve.slice(-500)};
-  schreibeAnalyse('auto',out,!!B.live);
+  schreibeAnalyse('auto',out,geheim);
   if(B.statusPush){delete B.statusPush;msgs.push([`Automatik: ${B.modus}`,`Wert ${V.toFixed(2)} USDC (${(V*usdcEur).toFixed(2)} €, ${out.ergebnis_pct>=0?'+':''}${out.ergebnis_pct}%). Top 5: ${top.map(c=>`${c}${sig[c]?.ueber?' ↑':' ↓'}`).join(', ')}. USDC ${B.cash.toFixed(2)}.`])}
   for(const [t,b] of msgs)await push(t,b,4,'robot');
-  console.log(B.live?`Automatik (${B.modus}): Top 5 ${top.map(c=>c+(sig[c]?.ueber?'↑':'↓')).join(' ')}, ${rows.length} Orders (Beträge nur verschlüsselt)`:`Automatik (${B.modus==='papier'?'Demo':B.modus}): Wert ${V.toFixed(2)} USDC, Top 5 ${top.map(c=>c+(sig[c]?.ueber?'↑':'↓')).join(' ')}, ${rows.length} Orders`);
+  console.log(geheim?`Automatik (${B.modus}): Top 5 ${top.map(c=>c+(sig[c]?.ueber?'↑':'↓')).join(' ')}, ${rows.length} Orders (Beträge nur verschlüsselt)`:`Automatik (${B.modus==='papier'?'Demo':B.modus}): Wert ${V.toFixed(2)} USDC, Top 5 ${top.map(c=>c+(sig[c]?.ueber?'↑':'↓')).join(' ')}, ${rows.length} Orders`);
 }
 
 /* ---------- Hauptlauf ---------- */
@@ -1001,6 +1013,8 @@ async function main(){
   st.ok=true;
   try{retro()}catch(e){console.warn('Rückblick',e.message)}
   await paperStep().catch(e=>console.warn('Papierhandel',e.message));
+  try{const f=new URL('./befehle/einmalig.json',import.meta.url);if(fs.existsSync(f)){const e=JSON.parse(fs.readFileSync(f,'utf8'));
+    if(e.id&&['demo-konto','status','test'].includes(e.befehl)&&st.einmalig!==e.id){st.einmalig=e.id;autoCmds.push(e.befehl);console.log('Einmaliger Befehl',e.id,e.befehl)}}}catch(e){console.warn('Einmaliger Befehl',e.message)}
   await autoStep(tick24).catch(e=>console.warn('Automatik',e.stack||e.message));
   logRun(buys);
   console.log(`Fertig: ${buys.length} neue Kauf-Signale, ${sells.length} Verkaufsmeldungen, ${confirmations.length} Eingaben.`);
