@@ -1,0 +1,43 @@
+{
+ "geo": {
+  "sl": 1,
+  "minRisk": 0.015,
+  "tp": 3,
+  "h": 48
+ },
+ "gemessen": "2026-12-16T23:53:50.504Z",
+ "zeiteinheit": "1h",
+ "tage_daten": 363,
+ "beispiele": 34404,
+ "erwartung_top10_r": 0.084,
+ "trefferquote_top10": 0.245,
+ "gebuehr_pro_seite": 0.0005,
+ "merkmale": "v1",
+ "merkmale_vergleich": {
+  "v2": {
+   "ohne": 0.029,
+   "mit": -0.007,
+   "genutzt": false
+  },
+  "fg": {
+   "ohne": 0.029,
+   "mit": -0.037,
+   "genutzt": false
+  },
+  "ob": {
+   "wartet": "42 von 90 Tagen gesammelt"
+  },
+  "cg": {
+   "wartet": "42 von 90 Tagen gesammelt"
+  },
+  "gemessen": "2026-12-16T23:53:50.504Z"
+ },
+ "lernfenster_monate": 12,
+ "lernfenster_vergleich": {
+  "m12": 0.029,
+  "m24": -0.096,
+  "test_monate": 3,
+  "verfuegbare_tage_vor_test": 630,
+  "gemessen": "2026-12-16T23:53:34.006Z"
+ }
+}
