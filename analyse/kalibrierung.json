@@ -1,0 +1,50 @@
+{
+ "erstellt": "2027-01-02T00:28:45.942Z",
+ "zeitraum_bis": "2026-12-30T23:28:45.819Z",
+ "handelsaufbau": {
+  "sl": 1,
+  "minRisk": 0.025,
+  "tp": 3,
+  "h": 48
+ },
+ "n": 5666,
+ "basisrate_pct": 9.5,
+ "brier": 0.0872,
+ "brier_basis": 0.0857,
+ "skill": -0.018,
+ "tabelle": [
+  {
+   "von_pct": 0,
+   "bis_pct": 10,
+   "n": 3713,
+   "vorhergesagt_pct": 3.6,
+   "eingetroffen_pct": 8.2
+  },
+  {
+   "von_pct": 10,
+   "bis_pct": 20,
+   "n": 1773,
+   "vorhergesagt_pct": 14.5,
+   "eingetroffen_pct": 12.6
+  },
+  {
+   "von_pct": 20,
+   "bis_pct": 30,
+   "n": 163,
+   "vorhergesagt_pct": 23.5,
+   "eingetroffen_pct": 5.5
+  },
+  {
+   "von_pct": 30,
+   "bis_pct": 40,
+   "n": 17,
+   "vorhergesagt_pct": 31.2,
+   "eingetroffen_pct": 0
+  }
+ ],
+ "starker_kauf": {
+  "n": 2,
+  "trefferquote_pct": 0,
+  "erwartung_r": -0.315
+ }
+}
